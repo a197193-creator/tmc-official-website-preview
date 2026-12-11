@@ -4,9 +4,10 @@ import { readFile } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 import { googleIssuer, googleSignIn } from './google.mjs';
-import { memberOf, privateFiles } from './files.mjs';
-import { DashboardError, dashboardContent, dashboardStore, readSchema } from './dashboard-data.mjs';
+import { memberOf, originalDocuments, privateFiles } from './files.mjs';
+import { DashboardError, dashboardContent, dashboardStore, normalizeRows, readSchema } from './dashboard-data.mjs';
 import { dashboardPage, editorPage } from './dashboard-view.mjs';
+import { checkOriginalEdits, encodedDocument, originalSchema, renderOriginal } from './original-view.mjs';
 
 const sessionCookie = '__Host-tmc_staff';
 const loginCookie = '__Host-tmc_oidc';
@@ -14,10 +15,13 @@ const sessionSeconds = 4 * 60 * 60;
 const loginSeconds = 10 * 60;
 const maxEntries = 2000;
 const contentPrefix = '/dashboard/content/';
+const previewPrefix = '/dashboard/preview-source/';
 const downloadsPrefix = 'downloads/';
 const shellPolicy = "default-src 'none'; frame-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const editorPolicy = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const contentPolicy = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; font-src 'self' data:; media-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'";
+const originalPolicy = contentPolicy.replace("connect-src 'self'", "connect-src 'none'")
+  + '; sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads';
 const editorRoutes = new Set(['/dashboard/edit', '/dashboard/edit.js', '/dashboard/preview',
   '/dashboard/save-draft', '/dashboard/publish', '/dashboard/restore']);
 
@@ -73,8 +77,19 @@ function method(req, res, ...allowed) {
   return false;
 }
 
-function dashboard(res, session) {
-  res.writeHead(200, {
+function escapeText(value) {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+}
+
+function dashboard(res, session, { documents = ['index.html'], selected, editor, preview, error, status = 200 } = {}) {
+  const active = documents.includes(selected) ? selected : documents[0];
+  const source = (preview ? previewPrefix : contentPrefix) + encodedDocument(active);
+  const controls = documents.length > 1 ? `<nav aria-label="Dashboard files">${documents.map(name => {
+    const href = (preview ? '/dashboard/preview' : '/dashboard') + '?document=' + encodeURIComponent(name);
+    return `<a href="${href}"${name === active ? ' aria-current="page"' : ''}>${escapeText(name)}</a>`;
+  }).join(' ')}</nav>` : '';
+  const revision = preview && !error ? `<form action="/dashboard/publish" method="post"><input type="hidden" name="csrf" value="${session.csrf}"><input type="hidden" name="revision" value="${preview.revision}"><button type="submit">Publish to Staff</button></form>` : '';
+  res.writeHead(status, {
     'Content-Type': 'text/html; charset=utf-8',
     'Referrer-Policy': 'same-origin',
   });
@@ -87,21 +102,32 @@ function dashboard(res, session) {
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; min-height: 100dvh; display: grid; grid-template-rows: auto 1fr; color: #16283a; background: #f5f7f9; font-family: system-ui, sans-serif; }
-    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1rem; padding: .75rem clamp(1rem, 3vw, 2rem); background: #fff; border-bottom: 1px solid #cbd5df; }
+    header, nav, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+    header { justify-content: space-between; padding: .75rem clamp(1rem, 3vw, 2rem); background: #fff; border-bottom: 1px solid #cbd5df; }
     h1 { margin: 0; font-size: 1.15rem; }
+    a { color: #176278; text-underline-offset: .2em; }
+    [aria-current="page"] { font-weight: 700; }
+    header p { flex-basis: 100%; margin: 0; }
     button { padding: .5rem .85rem; color: #16283a; background: #fff; border: 1px solid #667585; border-radius: .25rem; font: inherit; cursor: pointer; }
     iframe { width: 100%; height: 100%; min-height: 65dvh; border: 0; }
   </style>
 </head>
 <body>
   <header>
-    <h1>TMC Dashboard</h1>
-    <form action="/auth/logout" method="post">
-      <input name="csrf" type="hidden" value="${session.csrf}">
-      <button type="submit">Sign out</button>
-    </form>
+    <h1>${preview ? 'Dashboard preview' : 'TMC Dashboard'}</h1>
+    ${controls}
+    <div class="actions">
+      ${editor ? `<a href="/dashboard/edit">${preview ? 'Back to editor' : 'Edit Dashboard'}</a>` : ''}
+      ${revision}
+      <form action="/auth/logout" method="post">
+        <input name="csrf" type="hidden" value="${session.csrf}">
+        <button type="submit">Sign out</button>
+      </form>
+    </div>
+    ${preview ? '<p>Staff viewers continue to see the published dashboard.</p>' : ''}
+    ${error ? `<p role="alert">${escapeText(error)}</p>` : ''}
   </header>
-  <iframe title="TMC research and recruitment dashboard" src="/dashboard/content/index.html"></iframe>
+  <iframe title="TMC research and recruitment dashboard" src="${source}"></iframe>
 </body>
 </html>`);
 }
@@ -160,7 +186,7 @@ function formRows(fields, active) {
   return rows;
 }
 
-async function managedDashboard(req, res, { pathname, search, session, editor, mayWrite, settings, store }) {
+async function managedDashboard(req, res, { pathname, search, session, editor, mayWrite, settings, store, files, documents }) {
   const editing = pathname === '/dashboard/edit';
   const preview = pathname === '/dashboard/preview';
   const script = pathname === '/dashboard/edit.js';
@@ -168,7 +194,8 @@ async function managedDashboard(req, res, { pathname, search, session, editor, m
   if (!method(req, res, ...(writing ? ['POST'] : ['GET', 'HEAD']))) return;
   if (script) return messageScript(res, await readFile(new URL('./editor.js', import.meta.url)));
 
-  const schema = await readSchema(settings.schemaFile);
+  const configured = await readSchema(settings.schemaFile);
+  const schema = documents ? await originalSchema(configured, documents, files) : configured;
   const query = new URLSearchParams(search);
   let active = schema.find(section => section.id === query.get('section')) ?? schema[0];
   let status = 200;
@@ -184,7 +211,8 @@ async function managedDashboard(req, res, { pathname, search, session, editor, m
       const payload = action === 'save'
         ? { section: requestedSection?.id, title: fields.get('title'), rows: formRows(fields, active) }
         : { version: formNumber(fields.get('version')) };
-      await store.write({ action, actor: session.actor, revision: formNumber(fields.get('revision')), payload, schema, mayWrite });
+      await store.write({ action, actor: session.actor, revision: formNumber(fields.get('revision')), payload, schema, mayWrite,
+        validateOriginal: documents ? draft => checkOriginalEdits(schema, draft) : undefined });
       if (action === 'publish') return redirect(res, '/dashboard', 303);
       const result = action === 'restore' ? 'restored' : 'saved';
       return redirect(res, `/dashboard/edit?section=${active.id}&${result}=1`, 303);
@@ -197,6 +225,20 @@ async function managedDashboard(req, res, { pathname, search, session, editor, m
   }
 
   const state = await store.read();
+  if (documents && willPreview) {
+    if (!state.draft) return redirect(res, '/dashboard/edit');
+    try {
+      for (const section of schema) normalizeRows(section, state.draft[section.id]?.rows, { complete: true });
+      checkOriginalEdits(schema, state.draft);
+    } catch (failure) {
+      if (!(failure instanceof DashboardError)) throw failure;
+      error ||= failure.message;
+      status = failure.status;
+    }
+    return dashboard(res, session, { editor, documents,
+      selected: query.get('document') ?? active.original.file,
+      preview: { revision: state.revision }, error, status });
+  }
   const content = editing || writing || preview
     ? state.draft ?? (willPreview ? null : state.published ?? dashboardContent(schema))
     : state.published;
@@ -236,7 +278,7 @@ export function settingsFrom(env) {
   const { TMC_STAFF_ORIGIN, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
     TMC_ALLOWED_HOSTED_DOMAINS, TMC_STAFF_ALLOWLIST_FILE,
     TMC_DASHBOARD_ROOT, TMC_DASHBOARD_MANIFEST_FILE, TMC_STAFF_EDITOR_ALLOWLIST_FILE,
-    TMC_DASHBOARD_SCHEMA_FILE, TMC_DASHBOARD_STORE_FILE } = env;
+    TMC_DASHBOARD_SCHEMA_FILE, TMC_DASHBOARD_STORE_FILE, TMC_DASHBOARD_ORIGINALS_FILE } = env;
   const origin = URL.parse(TMC_STAFF_ORIGIN ?? '');
   const domains = TMC_ALLOWED_HOSTED_DOMAINS?.split(',').map(value => value.trim());
   const managed = Boolean(TMC_DASHBOARD_SCHEMA_FILE && TMC_DASHBOARD_STORE_FILE);
@@ -245,7 +287,7 @@ export function settingsFrom(env) {
   if (origin?.protocol !== 'https:' || origin.origin !== TMC_STAFF_ORIGIN
     || !domains?.every(value => /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(value))
     || !GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET || !TMC_STAFF_ALLOWLIST_FILE
-    || (requestedManaged ? !managed : !legacy)) return null;
+    || (requestedManaged ? !managed : !legacy) || (TMC_DASHBOARD_ORIGINALS_FILE && !legacy)) return null;
   return {
     origin: origin.origin,
     clientId: GOOGLE_CLIENT_ID,
@@ -257,6 +299,7 @@ export function settingsFrom(env) {
     editorFile: TMC_STAFF_EDITOR_ALLOWLIST_FILE,
     schemaFile: TMC_DASHBOARD_SCHEMA_FILE,
     storeFile: TMC_DASHBOARD_STORE_FILE,
+    originalsFile: TMC_DASHBOARD_ORIGINALS_FILE,
     managed,
   };
 }
@@ -331,8 +374,10 @@ export function createStaffServer({ settings, fetchForTests, sheetRequestForTest
     if (pathname === '/auth/logout') return signOut(req, res, settings.origin, sessions);
 
     const isDashboard = pathname === '/dashboard';
-    const isEditorRoute = editorRoutes.has(pathname);
-    const available = isDashboard || (store ? isEditorRoute : pathname.startsWith(contentPrefix));
+    const previewSource = Boolean(settings.originalsFile && pathname.startsWith(previewPrefix));
+    const isEditorRoute = editorRoutes.has(pathname) || previewSource;
+    const isContent = pathname.startsWith(contentPrefix);
+    const available = isDashboard || (store && isEditorRoute) || (isContent && (!store || settings.originalsFile));
     if (!available) return message(res, 404, 'Page not found.');
 
     const id = cookie(req, sessionCookie);
@@ -347,30 +392,64 @@ export function createStaffServer({ settings, fetchForTests, sheetRequestForTest
       return message(res, 403, 'TMC staff access is required.');
     }
 
-    if (store) {
-      const mayWrite = async () => lookup(sessions, id) === session && await files.permits(session.subject)
-        && await memberOf(settings.editorFile, session.subject).catch(() => false);
-      const editor = await mayWrite();
-      if (isEditorRoute && !editor) return message(res, 403, 'Editor permissions are required.');
-      return managedDashboard(req, res, { pathname, search, session, editor, mayWrite, settings, store });
+    const mayWrite = async () => lookup(sessions, id) === session && await files.permits(session.subject)
+      && await memberOf(settings.editorFile, session.subject).catch(() => false);
+    const editor = Boolean(store && (isDashboard || isEditorRoute) && await mayWrite());
+    if (isEditorRoute && !editor) return message(res, 403, 'Editor permissions are required.');
+    const documents = settings.originalsFile ? await originalDocuments(settings.originalsFile) : undefined;
+    if (store && !previewSource && (isEditorRoute || (isDashboard && !documents))) {
+      return managedDashboard(req, res, { pathname, search, session, editor, mayWrite, settings, store, files, documents });
     }
 
     if (!method(req, res, 'GET', 'HEAD')) return;
-    if (isDashboard) return dashboard(res, session);
+    if (isDashboard) return dashboard(res, session, { editor, documents: documents || undefined,
+      selected: new URLSearchParams(search).get('document') });
 
     let name;
     try {
-      name = decodeURIComponent(pathname.slice(contentPrefix.length));
+      name = decodeURIComponent(pathname.slice((previewSource ? previewPrefix : contentPrefix).length));
     } catch {
       return message(res, 400, 'Invalid file path.');
     }
     const file = await files.get(name);
     if (!file) return message(res, 404, 'File not found.');
-    res.setHeader('Content-Security-Policy', contentPolicy);
+    res.setHeader('Content-Security-Policy', documents ? originalPolicy : contentPolicy);
     res.setHeader('Content-Type', file.type);
     res.setHeader('Content-Length', file.bytes);
     if (name.startsWith(downloadsPrefix)) {
-      res.setHeader('Content-Disposition', `attachment; filename="${name.split('/').at(-1)}"`);
+      const filename = name.split('/').at(-1);
+      const disposition = /^[\w.-]+$/.test(filename)
+        ? `filename="${filename}"` : `filename*=UTF-8''${encodeURIComponent(filename)}`;
+      res.setHeader('Content-Disposition', 'attachment; ' + disposition);
+    }
+    if (store && documents?.includes(name)) {
+      let mapped = [];
+      try {
+        const state = await store.read();
+        const changes = previewSource ? state.draft : state.published;
+        if (changes) {
+          const configured = await readSchema(settings.schemaFile);
+          mapped = configured.filter(section => section.original?.file === name);
+          if (previewSource) {
+            const schema = await originalSchema(mapped, documents, files);
+            for (const section of schema) normalizeRows(section, changes[section.id]?.rows, { complete: true });
+            checkOriginalEdits(schema, changes);
+          }
+        }
+        if (mapped.length) {
+          const output = renderOriginal(await file.handle.readFile(), mapped, changes);
+          res.setHeader('Content-Length', output.byteLength);
+          await file.handle.close();
+          return res.end(req.method === 'HEAD' ? undefined : output);
+        }
+      } catch (error) {
+        await file.handle.close();
+        if (previewSource && error instanceof DashboardError) {
+          res.removeHeader('Content-Length');
+          return message(res, 422, error.message);
+        }
+        throw error;
+      }
     }
     if (req.method === 'HEAD') {
       await file.handle.close();

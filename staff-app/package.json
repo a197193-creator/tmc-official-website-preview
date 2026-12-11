@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "google-auth-library": "11.4.0",
-    "openid-client": "6.9.1"
+    "openid-client": "6.9.1",
+    "parse5": "8.1.1"
   }
 }

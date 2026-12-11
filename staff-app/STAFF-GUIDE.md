@@ -4,6 +4,8 @@ Open **TMC Dashboard · Staff only** beside **Contact Us** on the Official TMC p
 
 **Viewers** see the published dashboard. **Editors** also see **Edit Dashboard** and can save drafts, preview, publish and restore previous versions. Ask TMC IT about your access if you need to make changes.
 
+Use the filenames in the staff toolbar to switch between the original dashboards. **Edit Dashboard** lists fields that TMC IT has approved for editing. In the preserved dashboard, **Preview** shows your draft in the original layout. Version 0 restores the imported figures and heading.
+
 ## Update and publish
 
 1. Select **Edit Dashboard** and choose a section. Edit the **Section title** or the fields in an existing row. Select **Add row** to add a row. The figures you enter feed the chart and table.

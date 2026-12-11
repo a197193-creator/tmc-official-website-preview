@@ -301,6 +301,81 @@ test('IT can remove an active staff member without restarting the server', async
   }
 });
 
+test('original documents stay exact through draft, preview, publish and restore', async t => {
+  const viewerSubject = '100000000000002';
+  const root = path.join(directory, 'originals');
+  const paths = ['Mock Dashboard.html', 'Mock Earlier.html', 'theme.css'];
+  const document = Buffer.from('<!doctype html>\r\n<h2>Taip asal</h2><details><summary>Nota</summary>Jangan ubah</details>\r\n'
+    + '<link rel="stylesheet" href="theme.css"><script type="application/json" id="annual">{"pilot":{"2025":7}}</script>\r\n');
+  const second = Buffer.from('<h1>Versi terdahulu</h1>\r\n');
+  const editorFile = path.join(directory, 'original-editors.json');
+  const originalsFile = path.join(directory, 'original-list.json');
+  const manifestFile = path.join(directory, 'original-manifest.json');
+  const schemaFile = path.join(directory, 'original-schema.json');
+  const storeFile = path.join(directory, 'original-store.json');
+  await mkdir(root);
+  await Promise.all([
+    writeFile(path.join(root, paths[0]), document),
+    writeFile(path.join(root, paths[1]), second),
+    writeFile(path.join(root, paths[2]), 'h2 { color: #176278 }'),
+    writeFile(allowlistFile, JSON.stringify([mockSubject, viewerSubject])),
+    writeFile(editorFile, JSON.stringify([mockSubject])),
+    writeFile(originalsFile, JSON.stringify(paths.slice(0, 2))),
+    writeFile(manifestFile, JSON.stringify(paths)),
+    writeFile(schemaFile, JSON.stringify([{
+      id: 'annual', title: 'Taip asal',
+      columns: [{ id: 'project', label: 'Project', type: 'text' },
+        { id: 'year', label: 'Year', type: 'text' }, { id: 'count', label: 'Count', type: 'number' }],
+      original: { file: paths[0], script: 'annual', heading: 'h2',
+        sha256: createHash('sha256').update(document).digest('hex') },
+    }])),
+  ]);
+  const target = await listen({ ...settings, managed: true, dashboardRoot: root,
+    manifestFile, originalsFile, schemaFile, storeFile, editorFile });
+  t.after(async () => {
+    await new Promise(resolve => target.server.close(resolve));
+    await writeFile(allowlistFile, JSON.stringify([mockSubject]));
+  });
+  const editor = { Cookie: cookiePair(await signIn({}, { target }), '__Host-tmc_staff') };
+  const viewer = { Cookie: cookiePair(await signIn({ sub: viewerSubject }, { target }), '__Host-tmc_staff') };
+  const file = '/dashboard/content/Mock%20Dashboard.html';
+  const older = '/dashboard/content/Mock%20Earlier.html';
+  const preview = '/dashboard/preview-source/Mock%20Dashboard.html';
+  const body = async (url, headers) => Buffer.from(await (await target.request(url, { headers })).arrayBuffer());
+  const post = async (pathname, fields) => {
+    const html = (await body('/dashboard/edit', editor)).toString();
+    const csrf = html.match(/name="csrf" type="hidden" value="([^"]+)"/)[1];
+    const revision = html.match(/name="revision" value="(\d+)"/)[1];
+    const form = new URLSearchParams({ csrf, revision });
+    for (const [key, value] of fields) form.append(key, value);
+    return target.request(pathname, { method: 'POST', headers: { ...editor, Origin: mockOrigin }, body: form });
+  };
+  assert.equal((await target.request(file)).status, 401);
+  assert.equal((await target.request('/dashboard/content/theme.css')).status, 401);
+  assert.equal((await target.request(preview, { headers: viewer })).status, 403);
+  const landing = (await body('/dashboard', viewer)).toString();
+  assert.match(landing, /Mock%20Dashboard\.html/);
+  assert.match(landing, /Mock%20Earlier\.html/);
+  assert.doesNotMatch(landing, /Edit Dashboard/);
+  assert.deepEqual(await body(file, viewer), document);
+  assert.deepEqual(await body(older, viewer), second);
+  const saved = await post('/dashboard/save-draft', [['section', 'annual'], ['title', 'Contoh & <selamat>'],
+    ['cell', 'pilot'], ['cell', '2025'], ['cell', '10'], ['cell', 'pilot'], ['cell', '2026'], ['cell', '12']]);
+  assert.equal(saved.status, 303);
+  assert.deepEqual(await body(file, viewer), document);
+  const projected = Buffer.from(document.toString().replace('Taip asal', 'Contoh &amp; &lt;selamat&gt;')
+    .replace('{"pilot":{"2025":7}}', '{"pilot":{"2025":10,"2026":12}}'));
+  assert.deepEqual(await body(preview, editor), projected);
+  assert.equal((await post('/dashboard/publish', [])).status, 303);
+  assert.deepEqual(await body(file, viewer), projected);
+  assert.deepEqual(await body(older, viewer), second);
+  assert.deepEqual(await readFile(path.join(root, paths[0])), document);
+  assert.equal((await post('/dashboard/restore', [['version', '0']])).status, 303);
+  assert.deepEqual(await body(preview, editor), document);
+  assert.equal((await post('/dashboard/publish', [])).status, 303);
+  assert.deepEqual(await body(file, viewer), document);
+});
+
 test('managed dashboard demo uses Editor and Viewer roles and keeps Sheet figures authoritative', async t => {
   const viewerSubject = '100000000000002';
   const editorFile = path.join(directory, 'editors.json');

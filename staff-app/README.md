@@ -13,19 +13,24 @@ The public `/dashboard-demo/` page demonstrates the workflow with fictional figu
 1. Approve a dedicated private hostname and server for the app. Use HTTPS at the reverse proxy, forward requests to the Node service, and disable proxy caching. Run Node 24 or newer. The default listener binds to loopback. Run a single Node process because sessions and pending sign-ins live in memory. Restarting ends existing sessions.
 2. Register a UKM-managed Google OAuth web client. Register the exact callback `https://<UKM-approved-staff-host>/auth/google/callback`. Configure the staff server with the environment variables below. Use the exact hosted domains confirmed by IT.
 3. Create a JSON array of verified Google account subject IDs for approved TMC staff. UKM IT manages this file outside the repository. The empty list `[]` denies all accounts. Publish replacements atomically. Removing an ID denies its access on the next protected request. The app checks the verified Google identity, hosted-domain claim, and allowlist membership.
-4. Choose the editable dashboard or the read-only HTML viewer. Configure the applicable settings below, keeping private files outside the repository. In editable mode, add approved editor subject IDs to both allowlists. Use `[]` for the editor list until IT approves editors.
+4. Configure the original dashboard files as described below. Keep file paths and real data in private storage. For an editable source binding, add approved editor subject IDs to both allowlists. Use `[]` for the editor list until IT approves editors.
 5. On the approved server, run `npm ci`, `npm test`, and `npm start` in the `staff-app` directory. Test real Editor and Viewer accounts through the HTTPS proxy. Set `TMC_STAFF_DASHBOARD_URL` in the public Vercel project to the approved HTTPS URL ending in `/dashboard` and redeploy the public portal once IT approves activation.
 
-### Editable dashboard
+### Preserving the original dashboards
+
+- Keep every supplied HTML file in its original encoding and retain its filename and relative asset paths. Put the files in the private content directory and list each HTML file and approved asset in the manifest. Use a second JSON array of the original HTML filenames in the desired display order. The staff app serves the original bytes over authenticated routes. The staff toolbar sits outside those documents.
+- With a schema and store configured, **Edit Dashboard** opens fields with approved source bindings. The original documents and their figures remain visible during draft editing. **Preview** opens the original display with the saved changes applied. Publishing updates the bound fields only. Keep the originals read-only. Use **Restore to Draft** and publish version 0 to return to the original figures.
+- The source binding accepts a chart with an `application/json` object keyed by project and year. Configure a section with the exact original heading as its title, three columns of types `text`, `text`, and `number`, and an `original` object containing `file` (original filename), `script` (inline JSON element ID), `heading` (the original heading tag), and `sha256` (the original file hash). The server imports the existing rows. Editors can update the heading and figures or add years to existing projects. The server checks the original file hash before applying changes. Configure this with the supplied DEXA annual chart after IT confirms it is an editable source. Other views stay available in their original form. Their editable fields need separately reviewed mappings.
+- Linked Google files continue to use their own sharing controls. The files supplied for review did not declare separate assets to host, and the staff app blocks automatic connections from preserved dashboard documents.
+
+### Structured dashboard option
 
 - Use the [dummy schema](test/fixtures/demo-schema.json) as a format reference. Configure each section with an ID, a title, typed columns, and an optional chart with a text label column and up to four numeric series. Use column type `text`, `number`, or `link`. Set `required` to `false` for optional non-chart fields. The published view shows charts and tables from the same structured rows.
 - Keep the schema and the app's writable JSON store in private directories. The store starts empty and is created on the first successful save. Give the app write access to only its store directory. Back up that directory privately. Each save, publish and restore is serialized, checks the current revision and replaces the store atomically. The editor can review the last 50 changes and restore up to 10 previous published versions. Keep schema IDs and column layouts stable after publishing. Review existing drafts and versions before changing the layout.
 - Confirm the authoritative sources and which ranges the entire Viewer group may see before configuring a Sheet-backed section. The optional `sheet` object sets the approved spreadsheet `id`, a data-only A1 `range` in column order, and the optional tab `gid`. The mock spreadsheet ID in the example is for tests. Use Google Application Default Credentials with a dedicated IT-approved service identity given viewer access only to the approved spreadsheets. The server reads those ranges with the Sheets read-only scope. Store access configuration server-side and outside the repository. The app keeps the section title and reads values from the Sheet when viewed, previewed or validated for publishing. Chart cells must contain numbers. Changes in the Sheet appear on the next view and are recorded in the Sheet's version history.
 - Editors manage locally maintained rows through the app and use **Open source Google Sheet** for linked rows. All state routes are staff-only, and drafts, history and writes require Editor access. See the [staff guide](STAFF-GUIDE.md).
 
-### Read-only HTML viewer
-
-When using the HTML viewer, put the approved dashboard at `index.html` in the private content directory. In the separate manifest, list only approved relative paths, for example `["index.html","data/example.json","downloads/example.csv"]`. Use names made of letters, digits, dashes, underscores and dots. Keep the two allowlists and manifest outside that content directory. Review embedded JavaScript and access to linked files before activation. The app serves only the structured dashboard in editable mode.
+For a single read-only document, the app also supports an `index.html` entry in the private manifest. For both options, keep the allowlists, manifest, schema and store outside the content directory.
 
 | Environment variable | Set on | Purpose |
 | --- | --- | --- |
@@ -38,8 +43,9 @@ When using the HTML viewer, put the approved dashboard at `index.html` in the pr
 | `TMC_DASHBOARD_SCHEMA_FILE` | Private server | Absolute path to the editable dashboard schema |
 | `TMC_DASHBOARD_STORE_FILE` | Private server | Absolute path to the editable dashboard's private state file |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Private server | Optional credential configuration path for the Sheets service identity when the host does not provide Application Default Credentials |
-| `TMC_DASHBOARD_ROOT` | Private server | Absolute path to the approved content directory for the read-only HTML viewer |
-| `TMC_DASHBOARD_MANIFEST_FILE` | Private server | Absolute path to the file manifest for the read-only HTML viewer |
+| `TMC_DASHBOARD_ROOT` | Private server | Absolute path to the originals and approved assets |
+| `TMC_DASHBOARD_MANIFEST_FILE` | Private server | Absolute path to the complete private file manifest |
+| `TMC_DASHBOARD_ORIGINALS_FILE` | Private server | Absolute path to the ordered JSON array of original HTML filenames |
 | `TMC_STAFF_BIND_HOST` and `PORT` | Private server | Optional listener settings |
 | `TMC_STAFF_DASHBOARD_URL` | Public Vercel server | Approved private dashboard entry URL |
 
@@ -51,6 +57,7 @@ When using the HTML viewer, put the approved dashboard at `index.html` in the pr
 | `GET /auth/google` | Starts Google OpenID Connect sign-in. |
 | `GET /auth/google/callback` | Verifies the login and creates a server-side session for permitted users. |
 | `GET /dashboard/content/<path>` | Returns an approved HTML document, asset or data file after authorization. `downloads/` paths are served as attachments. |
+| `GET /dashboard/preview-source/<path>` | Editor-only source and asset route for the saved draft preview |
 | `GET /dashboard/edit` and `GET /dashboard/preview` | Editor-only forms, history and saved draft preview |
 | `POST /dashboard/save-draft`, `POST /dashboard/publish` and `POST /dashboard/restore` | Editor-only writes with membership, session, request origin, form token and revision checks |
 | `POST /auth/logout` | Ends the app session and redirects to `/signed-out`. The browser's Google session remains available. |

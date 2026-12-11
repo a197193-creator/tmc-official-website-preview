@@ -16,6 +16,9 @@ const types = new Map(Object.entries({
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.avif': 'image/avif',
+  '.woff': 'font/woff',
   '.woff2': 'font/woff2',
 }));
 
@@ -40,8 +43,16 @@ export async function memberOf(file, subject) {
 
 function validFile(name) {
   return typeof name === 'string'
-    && name.split('/').every(segment => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(segment) && !segment.endsWith('.'))
+    && name.split('/').every(segment => /^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$/u.test(segment)
+      && !/[ .]$/.test(segment))
     && types.has(path.posix.extname(name).toLowerCase());
+}
+
+export async function originalDocuments(file) {
+  const documents = [...await readArray(await externalPath(file), name =>
+    validFile(name) && path.posix.extname(name).toLowerCase() === '.html')];
+  if (!documents.length) throw new Error('List at least one original dashboard document');
+  return documents;
 }
 
 async function readArray(file, validItem) {
@@ -50,7 +61,8 @@ async function readArray(file, validItem) {
   return new Set(values);
 }
 
-export function privateFiles({ allowlistFile, manifestFile, dashboardRoot }) {
+export function privateFiles(settings) {
+  const { allowlistFile, manifestFile, dashboardRoot, originalsFile } = settings;
   return {
     permits: subject => memberOf(allowlistFile, subject),
 
@@ -58,13 +70,18 @@ export function privateFiles({ allowlistFile, manifestFile, dashboardRoot }) {
       if (!validFile(name)) return null;
       const root = await externalPath(dashboardRoot);
       const manifest = await externalPath(manifestFile);
-      const allowlist = await externalPath(allowlistFile);
-      if (contains(root, manifest) || contains(root, allowlist)) throw new Error('Keep access settings outside the content directory');
+      for (const control of [manifest, allowlistFile, originalsFile, settings.editorFile, settings.schemaFile, settings.storeFile].filter(Boolean)) {
+        const absolute = await externalPath(control).catch(error => {
+          if (error.code === 'ENOENT') return path.resolve(control);
+          throw error;
+        });
+        if (contains(root, absolute)) throw new Error('Keep access settings outside the content directory');
+      }
       const files = await readArray(manifest, validFile);
-      if (!files.has('index.html')) throw new Error('Manifest must list index.html');
+      if (!originalsFile && !files.has('index.html')) throw new Error('Manifest must list index.html');
       if (!files.has(name)) return null;
       try {
-        const target = await realpath(path.join(root, name));
+        const target = await externalPath(path.join(root, name));
         if (!contains(root, target)) return null;
         const handle = await open(target, 'r');
         try {

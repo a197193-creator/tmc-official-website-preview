@@ -52,7 +52,8 @@ export async function readSchema(file) {
 
 export function dashboardContent(schema) {
   return Object.fromEntries(schema.map(section => [
-    section.id, section.sheet ? { title: section.title } : { title: section.title, rows: [] },
+    section.id, section.initial ? structuredClone(section.initial)
+      : section.sheet ? { title: section.title } : { title: section.title, rows: [] },
   ]));
 }
 
@@ -198,7 +199,7 @@ function updateSummary(before, after, section) {
 export function dashboardStore(settings, requestForTests) {
   const readSheet = createSheetReader(requestForTests);
   const location = () => storeLocation(settings.storeFile, [
-    settings.schemaFile, settings.allowlistFile, settings.editorFile,
+    settings.schemaFile, settings.allowlistFile, settings.editorFile, settings.originalsFile, settings.manifestFile,
   ]);
   let writes = Promise.resolve();
 
@@ -206,7 +207,7 @@ export function dashboardStore(settings, requestForTests) {
     return readStore(await location());
   }
 
-  function write({ action, revision, actor, payload, schema, mayWrite }) {
+  function write({ action, revision, actor, payload, schema, mayWrite, validateOriginal }) {
     const pending = writes.then(async () => {
       if (!await mayWrite()) throw new DashboardError(403, 'Editor permissions are required.');
       const target = await location();
@@ -236,9 +237,12 @@ export function dashboardStore(settings, requestForTests) {
         if (checks.some(check => check.status === 'rejected')) {
           throw validation('An approved Google Sheet could not be read or has invalid rows. Review the source and retry.');
         }
+        if (validateOriginal) validateOriginal(draft);
         if (state.published) {
           state.previous.unshift({ version: state.version, content: state.published });
           state.previous.length = Math.min(state.previous.length, 10);
+        } else if (validateOriginal) {
+          state.previous.push({ version: 0, content: dashboardContent(schema) });
         }
         state.published = draft;
         state.draft = null;
