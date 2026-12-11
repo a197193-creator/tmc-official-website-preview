@@ -1,9 +1,12 @@
 import { createServer as createHttpServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 import { googleIssuer, googleSignIn } from './google.mjs';
-import { privateFiles } from './files.mjs';
+import { memberOf, privateFiles } from './files.mjs';
+import { DashboardError, dashboardContent, dashboardStore, readSchema } from './dashboard-data.mjs';
+import { dashboardPage, editorPage } from './dashboard-view.mjs';
 
 const sessionCookie = '__Host-tmc_staff';
 const loginCookie = '__Host-tmc_oidc';
@@ -13,7 +16,10 @@ const maxEntries = 2000;
 const contentPrefix = '/dashboard/content/';
 const downloadsPrefix = 'downloads/';
 const shellPolicy = "default-src 'none'; frame-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const editorPolicy = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const contentPolicy = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; font-src 'self' data:; media-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'";
+const editorRoutes = new Set(['/dashboard/edit', '/dashboard/edit.js', '/dashboard/preview',
+  '/dashboard/save-draft', '/dashboard/publish', '/dashboard/restore']);
 
 function token() {
   return randomBytes(32).toString('base64url');
@@ -100,42 +106,146 @@ function dashboard(res, session) {
 </html>`);
 }
 
+async function protectedForm(req, res, origin, session, limit) {
+  if (req.headers.origin !== origin || !session) {
+    message(res, 403, 'Request denied.');
+    return;
+  }
+  if (req.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') {
+    message(res, 415, 'Unsupported form format.');
+    return;
+  }
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    bytes += chunk.length;
+    if (bytes > limit) {
+      req.resume();
+      res.setHeader('Connection', 'close');
+      message(res, 413, 'Form too large.');
+      return;
+    }
+    chunks.push(chunk);
+  }
+  const fields = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+  if (!secureMatch(fields.get('csrf'), session.csrf)) {
+    message(res, 403, 'Request denied.');
+    return;
+  }
+  return fields;
+}
+
 async function signOut(req, res, origin, sessions) {
   if (!method(req, res, 'POST')) return;
   const id = cookie(req, sessionCookie);
-  const session = lookup(sessions, id);
-  if (req.headers.origin !== origin || !session) return message(res, 403, 'Sign-out request denied.');
-  if (req.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') {
-    return message(res, 415, 'Unsupported form format.');
-  }
-  let body = '';
-  req.setEncoding('utf8');
-  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-    body += chunk;
-    if (Buffer.byteLength(body) > 1024) {
-      req.resume();
-      res.setHeader('Connection', 'close');
-      return message(res, 413, 'Form too large.');
-    }
-  }
-  if (!secureMatch(new URLSearchParams(body).get('csrf'), session.csrf)) {
-    return message(res, 403, 'Sign-out request denied.');
-  }
+  if (!await protectedForm(req, res, origin, lookup(sessions, id), 1024)) return;
   sessions.delete(id);
   setCookie(res, sessionCookie, '', 0);
   return redirect(res, '/signed-out', 303);
 }
 
+function formNumber(value) {
+  return value !== null && /^\d{1,15}$/.test(value) ? Number(value) : NaN;
+}
+
+function formRows(fields, active) {
+  const cells = fields.getAll('cell');
+  if (active.sheet && !cells.length) return;
+  const columns = active.columns.length;
+  if (cells.length % columns) throw new DashboardError(422, 'One or more rows has missing fields.');
+  const rows = [];
+  for (let index = 0; index < cells.length; index += columns) {
+    rows.push(cells.slice(index, index + columns));
+  }
+  return rows;
+}
+
+async function managedDashboard(req, res, { pathname, search, session, editor, mayWrite, settings, store }) {
+  const editing = pathname === '/dashboard/edit';
+  const preview = pathname === '/dashboard/preview';
+  const script = pathname === '/dashboard/edit.js';
+  const writing = pathname === '/dashboard/save-draft' || pathname === '/dashboard/publish' || pathname === '/dashboard/restore';
+  if (!method(req, res, ...(writing ? ['POST'] : ['GET', 'HEAD']))) return;
+  if (script) return messageScript(res, await readFile(new URL('./editor.js', import.meta.url)));
+
+  const schema = await readSchema(settings.schemaFile);
+  const query = new URLSearchParams(search);
+  let active = schema.find(section => section.id === query.get('section')) ?? schema[0];
+  let status = 200;
+  let error;
+  const willPreview = preview || pathname === '/dashboard/publish';
+  if (writing) {
+    const action = pathname === '/dashboard/save-draft' ? 'save' : pathname.slice('/dashboard/'.length);
+    const fields = await protectedForm(req, res, settings.origin, session, action === 'save' ? 8 * 1024 * 1024 : 1024);
+    if (!fields) return;
+    const requestedSection = schema.find(section => section.id === fields.get('section'));
+    active = requestedSection ?? active;
+    try {
+      const payload = action === 'save'
+        ? { section: requestedSection?.id, title: fields.get('title'), rows: formRows(fields, active) }
+        : { version: formNumber(fields.get('version')) };
+      await store.write({ action, actor: session.actor, revision: formNumber(fields.get('revision')), payload, schema, mayWrite });
+      if (action === 'publish') return redirect(res, '/dashboard', 303);
+      const result = action === 'restore' ? 'restored' : 'saved';
+      return redirect(res, `/dashboard/edit?section=${active.id}&${result}=1`, 303);
+    } catch (failure) {
+      if (!(failure instanceof DashboardError)) throw failure;
+      if (failure.status === 403) return message(res, 403, failure.message);
+      status = failure.status;
+      error = failure.message;
+    }
+  }
+
+  const state = await store.read();
+  const content = editing || writing || preview
+    ? state.draft ?? (willPreview ? null : state.published ?? dashboardContent(schema))
+    : state.published;
+  const editorView = editing || (writing && !willPreview);
+  let body;
+  if (editorView) {
+    const visualContent = { ...dashboardContent(schema), ...content };
+    body = editorPage({ session, schema, active, state, content: visualContent, error,
+      saved: query.has('saved'), restored: query.has('restored') });
+  } else {
+    let rows = content?.[active.id]?.rows ?? [];
+    let unavailable = false;
+    if (content && active.sheet) {
+      try {
+        rows = await store.readSheet(active);
+      } catch {
+        unavailable = true;
+      }
+    }
+    body = dashboardPage({ session, editor, schema, active, content, rows, unavailable,
+      version: willPreview ? state.revision : state.version, preview: willPreview, error });
+  }
+  res.writeHead(status, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Security-Policy': editorView ? editorPolicy : shellPolicy,
+    'Referrer-Policy': 'same-origin',
+  });
+  res.end(body);
+}
+
+function messageScript(res, script) {
+  res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+  res.end(script);
+}
+
 export function settingsFrom(env) {
   const { TMC_STAFF_ORIGIN, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
     TMC_ALLOWED_HOSTED_DOMAINS, TMC_STAFF_ALLOWLIST_FILE,
-    TMC_DASHBOARD_ROOT, TMC_DASHBOARD_MANIFEST_FILE } = env;
+    TMC_DASHBOARD_ROOT, TMC_DASHBOARD_MANIFEST_FILE, TMC_STAFF_EDITOR_ALLOWLIST_FILE,
+    TMC_DASHBOARD_SCHEMA_FILE, TMC_DASHBOARD_STORE_FILE } = env;
   const origin = URL.parse(TMC_STAFF_ORIGIN ?? '');
   const domains = TMC_ALLOWED_HOSTED_DOMAINS?.split(',').map(value => value.trim());
+  const managed = Boolean(TMC_DASHBOARD_SCHEMA_FILE && TMC_DASHBOARD_STORE_FILE);
+  const requestedManaged = TMC_DASHBOARD_SCHEMA_FILE || TMC_DASHBOARD_STORE_FILE;
+  const legacy = TMC_DASHBOARD_ROOT && TMC_DASHBOARD_MANIFEST_FILE;
   if (origin?.protocol !== 'https:' || origin.origin !== TMC_STAFF_ORIGIN
     || !domains?.every(value => /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(value))
     || !GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET || !TMC_STAFF_ALLOWLIST_FILE
-    || !TMC_DASHBOARD_ROOT || !TMC_DASHBOARD_MANIFEST_FILE) return null;
+    || (requestedManaged ? !managed : !legacy)) return null;
   return {
     origin: origin.origin,
     clientId: GOOGLE_CLIENT_ID,
@@ -144,14 +254,19 @@ export function settingsFrom(env) {
     allowlistFile: TMC_STAFF_ALLOWLIST_FILE,
     dashboardRoot: TMC_DASHBOARD_ROOT,
     manifestFile: TMC_DASHBOARD_MANIFEST_FILE,
+    editorFile: TMC_STAFF_EDITOR_ALLOWLIST_FILE,
+    schemaFile: TMC_DASHBOARD_SCHEMA_FILE,
+    storeFile: TMC_DASHBOARD_STORE_FILE,
+    managed,
   };
 }
 
-export function createStaffServer({ settings, fetchForTests } = {}) {
+export function createStaffServer({ settings, fetchForTests, sheetRequestForTests } = {}) {
   const sessions = new Map();
   const transactions = new Map();
   const google = settings && googleSignIn(settings, fetchForTests);
   const files = settings && privateFiles(settings);
+  const store = settings?.managed && dashboardStore(settings, sheetRequestForTests);
 
   async function route(req, res) {
     res.setHeader('Cache-Control', 'private, no-store, max-age=0');
@@ -206,7 +321,8 @@ export function createStaffServer({ settings, fetchForTests } = {}) {
         return message(res, 403, 'TMC staff access is required.');
       }
       sessions.delete(cookie(req, sessionCookie));
-      const session = record(sessions, { subject: user.sub, csrf: token() }, sessionSeconds);
+      const actor = typeof user.email === 'string' && user.email.length <= 254 ? user.email : user.sub;
+      const session = record(sessions, { subject: user.sub, actor, csrf: token() }, sessionSeconds);
       if (!session) return message(res, 503, 'Sign-in is temporarily unavailable.');
       setCookie(res, sessionCookie, session, sessionSeconds);
       return redirect(res, '/dashboard', 303);
@@ -215,14 +331,15 @@ export function createStaffServer({ settings, fetchForTests } = {}) {
     if (pathname === '/auth/logout') return signOut(req, res, settings.origin, sessions);
 
     const isDashboard = pathname === '/dashboard';
-    if (!isDashboard && !pathname.startsWith(contentPrefix)) return message(res, 404, 'Page not found.');
-    if (!method(req, res, 'GET', 'HEAD')) return;
+    const isEditorRoute = editorRoutes.has(pathname);
+    const available = isDashboard || (store ? isEditorRoute : pathname.startsWith(contentPrefix));
+    if (!available) return message(res, 404, 'Page not found.');
 
     const id = cookie(req, sessionCookie);
     const session = lookup(sessions, id);
     if (!session) {
       if (isDashboard) return redirect(res, '/auth/google');
-      return message(res, 401, 'Sign in to the TMC Dashboard to access this file.');
+      return message(res, 401, 'Sign in to the TMC Dashboard to continue.');
     }
     if (!await files.permits(session.subject)) {
       sessions.delete(id);
@@ -230,6 +347,15 @@ export function createStaffServer({ settings, fetchForTests } = {}) {
       return message(res, 403, 'TMC staff access is required.');
     }
 
+    if (store) {
+      const mayWrite = async () => lookup(sessions, id) === session && await files.permits(session.subject)
+        && await memberOf(settings.editorFile, session.subject).catch(() => false);
+      const editor = await mayWrite();
+      if (isEditorRoute && !editor) return message(res, 403, 'Editor permissions are required.');
+      return managedDashboard(req, res, { pathname, search, session, editor, mayWrite, settings, store });
+    }
+
+    if (!method(req, res, 'GET', 'HEAD')) return;
     if (isDashboard) return dashboard(res, session);
 
     let name;

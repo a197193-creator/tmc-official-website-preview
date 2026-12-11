@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
@@ -82,8 +82,8 @@ async function googleFetch(input, options) {
   }
 }
 
-async function listen(staffSettings) {
-  const server = createStaffServer({ settings: staffSettings, fetchForTests: googleFetch });
+async function listen(staffSettings, sheetRequestForTests) {
+  const server = createStaffServer({ settings: staffSettings, fetchForTests: googleFetch, sheetRequestForTests });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   return {
@@ -105,8 +105,8 @@ function cookiePair(response, name) {
   return line.split(';', 1)[0];
 }
 
-async function begin(claimOverrides = {}, { invalidSignature, stateOverride } = {}) {
-  const redirect = await app.request('/auth/google');
+async function begin(claimOverrides = {}, { invalidSignature, stateOverride, target = app } = {}) {
+  const redirect = await target.request('/auth/google');
   assert.equal(redirect.status, 302);
   const login = cookiePair(redirect, '__Host-tmc_oidc');
   const authorization = new URL(redirect.headers.get('location'));
@@ -141,7 +141,7 @@ async function begin(claimOverrides = {}, { invalidSignature, stateOverride } = 
 
 async function signIn(overrides, options) {
   const { callback, login } = await begin(overrides, options);
-  return app.request(callback, { headers: { Cookie: login } });
+  return (options?.target ?? app).request(callback, { headers: { Cookie: login } });
 }
 
 async function directFilesDenied(headers = {}) {
@@ -299,4 +299,159 @@ test('IT can remove an active staff member without restarting the server', async
   } finally {
     await writeFile(allowlistFile, JSON.stringify([mockSubject]));
   }
+});
+
+test('managed dashboard demo uses Editor and Viewer roles and keeps Sheet figures authoritative', async t => {
+  const viewerSubject = '100000000000002';
+  const editorFile = path.join(directory, 'editors.json');
+  const schemaFile = path.join(directory, 'demo-schema.json');
+  const storeFile = path.join(directory, 'store.json');
+  await writeFile(editorFile, JSON.stringify([mockSubject]));
+  await writeFile(allowlistFile, JSON.stringify([mockSubject, viewerSubject]));
+  await writeFile(schemaFile, await readFile(new URL('./fixtures/demo-schema.json', import.meta.url)));
+  let sheetValues = [['Dummy week one', 12345]];
+  let sheetAvailable = true;
+  let sheetCalls = 0;
+  const managedSettings = { ...settings, managed: true, schemaFile, storeFile, editorFile };
+  const managed = await listen(managedSettings, ({ url, method }) => {
+    sheetCalls++;
+    const request = new URL(url);
+    assert.equal(method, 'GET');
+    assert.equal(request.origin, 'https://sheets.googleapis.com');
+    assert.match(decodeURIComponent(request.pathname), /SYNTHETIC_DASHBOARD_EXAMPLE\/values\/Dummy!A2:B7$/);
+    assert.equal(request.searchParams.get('valueRenderOption'), 'UNFORMATTED_VALUE');
+    if (!sheetAvailable) throw new Error('Synthetic upstream failure');
+    return { data: { values: sheetValues } };
+  });
+  t.after(async () => {
+    await new Promise(resolve => managed.server.close(resolve));
+    await writeFile(allowlistFile, JSON.stringify([mockSubject]));
+  });
+
+  const editorLogin = await signIn({ email: 'mock.editor@' + mockDomain }, { target: managed });
+  const viewerLogin = await signIn({ sub: viewerSubject }, { target: managed });
+  const editor = { Cookie: cookiePair(editorLogin, '__Host-tmc_staff') };
+  const viewer = { Cookie: cookiePair(viewerLogin, '__Host-tmc_staff') };
+  const editorPage = section => managed.request('/dashboard/edit' + (section ? '?section=' + section : ''), { headers: editor });
+  async function formValues() {
+    const html = await (await editorPage()).text();
+    return {
+      csrf: html.match(/name="csrf" type="hidden" value="([^"]+)"/)[1],
+      revision: html.match(/name="revision" value="([0-9]+)"/)[1],
+    };
+  }
+  function submit(route, credentials, fields, origin = mockOrigin) {
+    return managed.request(route, {
+      method: 'POST',
+      headers: { ...credentials, Origin: origin },
+      body: new URLSearchParams(fields),
+    });
+  }
+  async function save(section, title, cells) {
+    const values = await formValues();
+    const fields = new URLSearchParams({ ...values, section, title });
+    for (const cell of cells ?? []) fields.append('cell', String(cell));
+    return submit('/dashboard/save-draft', editor, fields);
+  }
+  const view = (route = '/dashboard') => managed.request(route, { headers: viewer });
+
+  await t.test('only Editors can open the editor, preview, script and writes', async () => {
+    const landing = await view();
+    assert.equal(landing.status, 200);
+    const html = await landing.text();
+    assert.match(html, /No dashboard has been published/);
+    assert.doesNotMatch(html, /Edit Dashboard|Change history/);
+    assert.match(landing.headers.get('cache-control'), /private, no-store/);
+    for (const route of ['/dashboard/edit', '/dashboard/preview', '/dashboard/edit.js']) {
+      assert.equal((await view(route)).status, 403);
+      assert.equal((await managed.request(route)).status, 401);
+    }
+    const fields = await formValues();
+    for (const route of ['/dashboard/save-draft', '/dashboard/publish', '/dashboard/restore']) {
+      assert.equal((await submit(route, viewer, fields)).status, 403);
+      assert.equal((await submit(route, {}, fields)).status, 401);
+      assert.equal((await submit(route, editor, fields, 'https://unrelated.example.test')).status, 403);
+      assert.equal((await submit(route, editor, { ...fields, csrf: 'invalid' })).status, 403);
+    }
+    assert.equal((await view('/dashboard/content/index.html')).status, 404);
+    assert.match(await (await managed.request('/dashboard/edit.js', { headers: editor })).text(), /Add|data-add/);
+    assert.equal(sheetCalls, 0);
+  });
+
+  await t.test('save a draft, preview charts and validate publishing', async () => {
+    assert.equal((await save('subprojects', 'Dummy Projects', ['Example study', '', 20])).status, 303);
+    const preview = await managed.request('/dashboard/preview', { headers: editor });
+    assert.equal(preview.status, 200);
+    assert.match(await preview.text(), /Dummy Projects/);
+    assert.doesNotMatch(await (await view()).text(), /Dummy Projects/);
+    const incomplete = await submit('/dashboard/publish', editor, await formValues());
+    assert.equal(incomplete.status, 422);
+    assert.match(await incomplete.text(), /Current participants is required/);
+    assert.equal((await save('subprojects', 'Dummy Projects', ['Example study', 10, 20])).status, 303);
+    assert.equal((await save('ifobt', 'iFOBT', ['Example January', 4])).status, 303);
+    assert.equal((await save('retina', 'Retina', ['Example January', 3])).status, 303);
+    assert.equal((await save('dexa', 'DEXA', ['Example January', 2])).status, 303);
+    const sheet = await (await editorPage('recruitment')).text();
+    assert.match(sheet, /Open source Google Sheet/);
+    assert.doesNotMatch(sheet, /data-editor-rows/);
+    const forgedSourceSave = await save('recruitment', 'Test source', ['Example period', 99999]);
+    assert.equal(forgedSourceSave.status, 422);
+    assert.match(await forgedSourceSave.text(), /Update these figures in the approved Google Sheet/);
+    assert.equal((await save('recruitment', 'Dummy Recruitment')).status, 303);
+    sheetAvailable = false;
+    const unavailable = await submit('/dashboard/publish', editor, await formValues());
+    assert.equal(unavailable.status, 422);
+    assert.match(await unavailable.text(), /approved Google Sheet could not be read/);
+    sheetAvailable = true;
+    const published = await submit('/dashboard/publish', editor, await formValues());
+    assert.equal(published.status, 303);
+    const publicToStaff = await (await view()).text();
+    assert.match(publicToStaff, /Published version 1/);
+    assert.match(publicToStaff, /Dummy Projects/);
+    assert.match(publicToStaff, /width:50%/);
+    assert.doesNotMatch(publicToStaff, /Edit Dashboard|Change history/);
+  });
+
+  await t.test('published charts read current Sheet figures without storing copies', async () => {
+    assert.match(await (await view('/dashboard?section=recruitment')).text(), /12,345/);
+    sheetValues = [['Dummy week one', 23456]];
+    assert.match(await (await view('/dashboard?section=recruitment')).text(), /23,456/);
+    const persisted = await readFile(storeFile, 'utf8');
+    assert.doesNotMatch(persisted, /12345|23456|Dummy week one|SYNTHETIC_DASHBOARD_EXAMPLE/);
+    assert.deepEqual(JSON.parse(persisted).published.recruitment, { title: 'Dummy Recruitment' });
+  });
+
+  await t.test('history records changes and earlier versions can be restored without replacing the live view', async () => {
+    const stale = await formValues();
+    assert.equal((await save('subprojects', 'Revised Dummy Projects', ['Example study', 16, 20, 'Example study two', 5, 12])).status, 303);
+    const staleSave = await submit('/dashboard/save-draft', editor, { ...stale, section: 'subprojects', title: 'Old view' });
+    assert.equal(staleSave.status, 409);
+    assert.doesNotMatch(await (await view()).text(), /Revised Dummy Projects|Example study two/);
+    assert.equal((await submit('/dashboard/publish', editor, await formValues())).status, 303);
+    assert.match(await (await view()).text(), /Published version 2/);
+    const history = await (await editorPage()).text();
+    assert.match(history, /mock.editor@workspace.example.test/);
+    assert.match(history, /Row 1 \(Current participants\)/);
+    assert.match(history, /Published version 2 to staff/);
+    const restored = await submit('/dashboard/restore', editor, { ...await formValues(), version: '1' });
+    assert.equal(restored.status, 303);
+    const restoredDraft = await (await managed.request('/dashboard/preview', { headers: editor })).text();
+    assert.match(restoredDraft, /Dummy Projects/);
+    assert.doesNotMatch(restoredDraft, /Revised Dummy Projects/);
+    assert.match(await (await view()).text(), /Revised Dummy Projects/);
+    assert.equal((await submit('/dashboard/publish', editor, await formValues())).status, 303);
+    const finalDashboard = await (await view()).text();
+    assert.match(finalDashboard, /Published version 3/);
+    assert.doesNotMatch(finalDashboard, /Revised Dummy Projects/);
+  });
+
+  await t.test('removing Editor permissions takes effect without ending signed-in Viewer access', async () => {
+    const fields = await formValues();
+    await writeFile(editorFile, '[]');
+    assert.equal((await submit('/dashboard/save-draft', editor, fields)).status, 403);
+    assert.equal((await managed.request('/dashboard/preview', { headers: editor })).status, 403);
+    const dashboard = await managed.request('/dashboard', { headers: editor });
+    assert.equal(dashboard.status, 200);
+    assert.doesNotMatch(await dashboard.text(), /Edit Dashboard/);
+  });
 });

@@ -2,17 +2,30 @@
 
 The Official TMC portal links to `/api/staff-dashboard.php` from its main navigation. That route redirects to the approved private app once IT configures its address. Until then it shows a setup message. The portal remains publicly accessible. Vercel excludes the staff app directory from the public deployment.
 
+The public `/dashboard-demo/` page demonstrates the workflow with fictional figures and browser-tab storage. It runs independently of the staff app and has no access to private storage or Google Sheets.
+
 ## Dashboard file review
 
-`Dashboard_TMC_Gabungan.html` has two embedded views using iframe `srcdoc`. Each view contains JavaScript and an inline JSON dataset. The research view includes subproject records and a file catalogue. The recruitment view contains daily and monthly figures. A static inspection found clickable Google Docs and Drive links and some UKM links, with no external scripts, automatic requests, or standalone downloads declared in the file. Linked files still depend on the permissions set on the service that hosts them. The HTML and its inline data are private together.
+`Dashboard TMC.html` contains five views. It retains both embedded panels from `Dashboard_TMC_Gabungan.html` and adds iFOBT, Retina and DEXA. A static inspection found inline JSON, inline JavaScript, and clickable Google Docs and Drive links. The file does not declare external scripts, automatic data requests, or standalone downloads. The links do not establish which sources UKM has approved for live chart data. The supplied files stay outside the repository.
 
 ## UKM IT setup
 
 1. Approve a dedicated private hostname and server for the app. Use HTTPS at the reverse proxy, forward requests to the Node service, and disable proxy caching. Run Node 24 or newer. The default listener binds to loopback. Run a single Node process because sessions and pending sign-ins live in memory. Restarting ends existing sessions.
 2. Register a UKM-managed Google OAuth web client. Register the exact callback `https://<UKM-approved-staff-host>/auth/google/callback`. Configure the staff server with the environment variables below. Use the exact hosted domains confirmed by IT.
 3. Create a JSON array of verified Google account subject IDs for approved TMC staff. UKM IT manages this file outside the repository. The empty list `[]` denies all accounts. Publish replacements atomically. Removing an ID denies its access on the next protected request. The app checks the verified Google identity, hosted-domain claim, and allowlist membership.
-4. Review and place the approved dashboard HTML at `index.html` in the private content directory outside the repository. Keep the allowlist and manifest outside that directory. In the separate manifest, list only approved relative paths, for example `["index.html","data/example.json","downloads/example.csv"]`. Use names made of letters, digits, dashes, underscores and dots. Review embedded JavaScript and sharing on external links before making the dashboard available. The app allows the inline scripts used by the supplied HTML and blocks automatic connections to external origins. If other assets are supplied, review and list each file. Keep this content directory writable only by authorized administrators.
-5. On the approved server, run `npm ci`, `npm test`, and `npm start` in the `staff-app` directory. With approved test accounts, verify access and denial through the HTTPS proxy and review both dashboard views. Set `TMC_STAFF_DASHBOARD_URL` in the public Vercel project to the approved HTTPS URL ending in `/dashboard` and redeploy the public portal once IT approves activation.
+4. Choose the editable dashboard or the read-only HTML viewer. Configure the applicable settings below, keeping private files outside the repository. In editable mode, add approved editor subject IDs to both allowlists. Use `[]` for the editor list until IT approves editors.
+5. On the approved server, run `npm ci`, `npm test`, and `npm start` in the `staff-app` directory. Test real Editor and Viewer accounts through the HTTPS proxy. Set `TMC_STAFF_DASHBOARD_URL` in the public Vercel project to the approved HTTPS URL ending in `/dashboard` and redeploy the public portal once IT approves activation.
+
+### Editable dashboard
+
+- Use the [dummy schema](test/fixtures/demo-schema.json) as a format reference. Configure each section with an ID, a title, typed columns, and an optional chart with a text label column and up to four numeric series. Use column type `text`, `number`, or `link`. Set `required` to `false` for optional non-chart fields. The published view shows charts and tables from the same structured rows.
+- Keep the schema and the app's writable JSON store in private directories. The store starts empty and is created on the first successful save. Give the app write access to only its store directory. Back up that directory privately. Each save, publish and restore is serialized, checks the current revision and replaces the store atomically. The editor can review the last 50 changes and restore up to 10 previous published versions. Keep schema IDs and column layouts stable after publishing. Review existing drafts and versions before changing the layout.
+- Confirm the authoritative sources and which ranges the entire Viewer group may see before configuring a Sheet-backed section. The optional `sheet` object sets the approved spreadsheet `id`, a data-only A1 `range` in column order, and the optional tab `gid`. The mock spreadsheet ID in the example is for tests. Use Google Application Default Credentials with a dedicated IT-approved service identity given viewer access only to the approved spreadsheets. The server reads those ranges with the Sheets read-only scope. Store access configuration server-side and outside the repository. The app keeps the section title and reads values from the Sheet when viewed, previewed or validated for publishing. Chart cells must contain numbers. Changes in the Sheet appear on the next view and are recorded in the Sheet's version history.
+- Editors manage locally maintained rows through the app and use **Open source Google Sheet** for linked rows. All state routes are staff-only, and drafts, history and writes require Editor access. See the [staff guide](STAFF-GUIDE.md).
+
+### Read-only HTML viewer
+
+When using the HTML viewer, put the approved dashboard at `index.html` in the private content directory. In the separate manifest, list only approved relative paths, for example `["index.html","data/example.json","downloads/example.csv"]`. Use names made of letters, digits, dashes, underscores and dots. Keep the two allowlists and manifest outside that content directory. Review embedded JavaScript and access to linked files before activation. The app serves only the structured dashboard in editable mode.
 
 | Environment variable | Set on | Purpose |
 | --- | --- | --- |
@@ -21,8 +34,12 @@ The Official TMC portal links to `/api/staff-dashboard.php` from its main naviga
 | `GOOGLE_CLIENT_SECRET` | Private server | OAuth client secret stored server-side |
 | `TMC_ALLOWED_HOSTED_DOMAINS` | Private server | Comma-separated exact Google hosted domains confirmed by UKM IT |
 | `TMC_STAFF_ALLOWLIST_FILE` | Private server | Absolute path to the approved staff subject list |
-| `TMC_DASHBOARD_ROOT` | Private server | Absolute path to the approved private content directory |
-| `TMC_DASHBOARD_MANIFEST_FILE` | Private server | Absolute path to the approved file manifest |
+| `TMC_STAFF_EDITOR_ALLOWLIST_FILE` | Private server | Absolute path to the Editor list for editable mode. Missing list grants Viewer access only. |
+| `TMC_DASHBOARD_SCHEMA_FILE` | Private server | Absolute path to the editable dashboard schema |
+| `TMC_DASHBOARD_STORE_FILE` | Private server | Absolute path to the editable dashboard's private state file |
+| `GOOGLE_APPLICATION_CREDENTIALS` | Private server | Optional credential configuration path for the Sheets service identity when the host does not provide Application Default Credentials |
+| `TMC_DASHBOARD_ROOT` | Private server | Absolute path to the approved content directory for the read-only HTML viewer |
+| `TMC_DASHBOARD_MANIFEST_FILE` | Private server | Absolute path to the file manifest for the read-only HTML viewer |
 | `TMC_STAFF_BIND_HOST` and `PORT` | Private server | Optional listener settings |
 | `TMC_STAFF_DASHBOARD_URL` | Public Vercel server | Approved private dashboard entry URL |
 
@@ -30,10 +47,12 @@ The Official TMC portal links to `/api/staff-dashboard.php` from its main naviga
 
 | Route | Behavior |
 | --- | --- |
-| `GET /dashboard` | Staff dashboard and sign-out form. Signed-out visitors start Google sign-in. |
+| `GET /dashboard` | Published staff dashboard and sign-out form. Signed-out visitors start Google sign-in. |
 | `GET /auth/google` | Starts Google OpenID Connect sign-in. |
 | `GET /auth/google/callback` | Verifies the login and creates a server-side session for permitted users. |
 | `GET /dashboard/content/<path>` | Returns an approved HTML document, asset or data file after authorization. `downloads/` paths are served as attachments. |
+| `GET /dashboard/edit` and `GET /dashboard/preview` | Editor-only forms, history and saved draft preview |
+| `POST /dashboard/save-draft`, `POST /dashboard/publish` and `POST /dashboard/restore` | Editor-only writes with membership, session, request origin, form token and revision checks |
 | `POST /auth/logout` | Ends the app session and redirects to `/signed-out`. The browser's Google session remains available. |
 
-The automated tests use a mock OpenID provider and temporary synthetic files. They cover sign-in and authorization, direct file access, revocation, sign-out, and rejection of invalid tokens. To activate production staff access, UKM IT still needs to confirm the host, hosted domains, approved subject IDs, OAuth client and private file placement, then test real sign-in.
+The automated tests use a mock OpenID provider, a mock Sheets response and synthetic dashboard data. Run `npm test` to demonstrate draft, preview, publish, source refresh and restore. Real sign-in, source permissions and dashboard field mapping require UKM IT confirmation and testing.

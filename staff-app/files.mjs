@@ -24,11 +24,18 @@ function contains(directory, file) {
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
-async function externalPath(file) {
+export async function externalPath(file) {
   if (!file || !path.isAbsolute(file)) throw new Error('Use an absolute private path');
   const resolved = await realpath(file);
   if (contains(await realpath(repository), resolved)) throw new Error('Keep private files outside the repository');
   return resolved;
+}
+
+export async function memberOf(file, subject) {
+  if (!file) return false;
+  const allowlist = await readArray(await externalPath(file), value =>
+    typeof value === 'string' && /^[0-9]{1,255}$/.test(value));
+  return allowlist.has(subject);
 }
 
 function validFile(name) {
@@ -45,11 +52,7 @@ async function readArray(file, validItem) {
 
 export function privateFiles({ allowlistFile, manifestFile, dashboardRoot }) {
   return {
-    async permits(subject) {
-      const allowlist = await readArray(await externalPath(allowlistFile), value =>
-        typeof value === 'string' && /^[0-9]{1,255}$/.test(value));
-      return allowlist.has(subject);
-    },
+    permits: subject => memberOf(allowlistFile, subject),
 
     async get(name) {
       if (!validFile(name)) return null;

@@ -37,6 +37,7 @@ header("Content-Security-Policy: default-src 'none'; style-src 'self'; frame-anc
     <main class="editorial tmc-shell editorial-section">
         <h1>TMC Dashboard</h1>
         <p>Staff access is being set up. Contact TMC for assistance.</p>
+        <p><a class="link-strong" href="../dashboard-demo/">Try the dashboard with dummy data</a></p>
         <p><a class="link-strong" href="../contact.html">Contact TMC</a></p>
         <p><a href="../">Return to The Malaysian Cohort</a></p>
     </main>

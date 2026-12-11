@@ -1,0 +1,49 @@
+[
+  {
+    "id": "subprojects",
+    "title": "Research Subprojects",
+    "columns": [
+      { "id": "project", "label": "Project", "type": "text" },
+      { "id": "current", "label": "Current participants", "type": "number" },
+      { "id": "target", "label": "Target participants", "type": "number" }
+    ],
+    "chart": { "label": "project", "values": ["current", "target"] }
+  },
+  {
+    "id": "recruitment",
+    "title": "Recruitment",
+    "columns": [
+      { "id": "period", "label": "Period", "type": "text" },
+      { "id": "count", "label": "Recruited", "type": "number" }
+    ],
+    "chart": { "label": "period", "values": ["count"] },
+    "sheet": { "id": "SYNTHETIC_DASHBOARD_EXAMPLE", "range": "Dummy!A2:B7", "gid": 0 }
+  },
+  {
+    "id": "ifobt",
+    "title": "iFOBT",
+    "columns": [
+      { "id": "period", "label": "Period", "type": "text" },
+      { "id": "tests", "label": "Test count", "type": "number" }
+    ],
+    "chart": { "label": "period", "values": ["tests"] }
+  },
+  {
+    "id": "retina",
+    "title": "Retina",
+    "columns": [
+      { "id": "period", "label": "Period", "type": "text" },
+      { "id": "scans", "label": "Scan count", "type": "number" }
+    ],
+    "chart": { "label": "period", "values": ["scans"] }
+  },
+  {
+    "id": "dexa",
+    "title": "DEXA",
+    "columns": [
+      { "id": "period", "label": "Period", "type": "text" },
+      { "id": "scans", "label": "Scan count", "type": "number" }
+    ],
+    "chart": { "label": "period", "values": ["scans"] }
+  }
+]

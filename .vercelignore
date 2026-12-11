@@ -2,3 +2,4 @@ docs/
 README.md
 *.log
 /staff-app/
+**/Dashboard*TMC*.html
