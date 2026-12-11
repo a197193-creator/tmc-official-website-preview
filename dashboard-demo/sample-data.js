@@ -2,9 +2,12 @@ export const sampleSections = [
   {
     id: 'research', title: 'Research Subprojects',
     columns: ['Project', 'Current participants', 'Target participants'],
-    rows: [['Example study', 10, 20], ['Example follow-up', 7, 12],
+    rows: [['Kajian asas kesihatan komuniti', 10, 20], ['Kajian tidur dan rutin harian', 7, 12],
       ['Kajian pemakanan demo', 34, 60], ['Kajian aktiviti demo', 27, 45],
-      ['Kajian kesejahteraan demo', 41, 70], ['Kajian penuaan demo', 19, 35]],
+      ['Kajian kesejahteraan demo', 41, 70], ['Kajian penuaan demo', 19, 35],
+      ['Indeks lawatan saringan', 22, 38], ['Kajian mobiliti harian', 31, 49],
+      ['Penyelarasan pemeriksaan kesihatan', 18, 35], ['Kajian bahan pendidikan kesihatan', 42, 76],
+      ['Rekod susulan komuniti', 9, 19], ['Kajian akses kemudahan komuniti', 37, 65]],
   },
   {
     id: 'recruitment', title: 'Recruitment', source: true,
