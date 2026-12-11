@@ -2,7 +2,9 @@ export const sampleSections = [
   {
     id: 'research', title: 'Research Subprojects',
     columns: ['Project', 'Current participants', 'Target participants'],
-    rows: [['Example study', 10, 20], ['Example follow-up', 7, 12]],
+    rows: [['Example study', 10, 20], ['Example follow-up', 7, 12],
+      ['Kajian pemakanan demo', 34, 60], ['Kajian aktiviti demo', 27, 45],
+      ['Kajian kesejahteraan demo', 41, 70], ['Kajian penuaan demo', 19, 35]],
   },
   {
     id: 'recruitment', title: 'Recruitment', source: true,

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Edit Dashboard Demo | The Malaysian Cohort</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/dashboard-demo/demo.css">
+  <script type="module" src="/dashboard-demo/demo.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell">
+      <a class="brand" href="/"><img src="/assets/tmc-logo.png" alt="" width="42" height="42">The Malaysian Cohort</a>
+      <button id="reset" type="button" class="quiet">Reset demo</button>
+    </div>
+  </header>
+  <main class="shell">
+    <h1>Edit Dashboard Demo</h1>
+    <p class="notice">All figures are fictional. Save a draft and preview the changes in the full demo dashboard.</p>
+    <div class="actions" aria-label="Demo views">
+      <a id="viewer-link" class="button" href="/dashboard-demo/">Published dashboard</a>
+    </div>
+    <nav id="sections" class="sections" aria-label="Dashboard sections"></nav>
+    <p id="feedback" class="feedback" role="status" aria-live="polite"></p>
+    <section id="editor" class="panel" aria-labelledby="editor-title" hidden>
+      <h2 id="editor-title"></h2>
+      <form id="edit-form">
+        <label class="title-field">Section title <input id="section-title" name="title" maxlength="100" required></label>
+        <p id="source-note" class="notice" hidden>In the staff app, this section reads figures from an approved Sheet. These sample source figures are read-only in the demo.</p>
+        <fieldset id="row-fields">
+          <legend>Rows and figures</legend>
+          <div id="fields" class="form-rows"></div>
+          <button id="add-row" type="button">Add row</button>
+        </fieldset>
+        <div class="actions work-actions">
+          <button class="primary" type="submit">Save Draft</button>
+          <button id="preview" type="button">Preview</button>
+        </div>
+      </form>
+    </section>
+    <details id="history" class="panel" hidden>
+      <summary>Change history</summary>
+      <ol id="changes"></ol>
+      <div id="restore-tools" class="actions" hidden>
+        <label for="version">Previous version</label>
+        <select id="version"></select>
+        <button id="restore" type="button">Restore to Draft</button>
+      </div>
+    </details>
+    <noscript><p>Enable JavaScript to try the dummy dashboard editor.</p></noscript>
+  </main>
+</body>
+</html>

@@ -1,68 +1,42 @@
 <!doctype html>
-<html lang="en">
+<html lang="ms">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
-  <title>TMC Dashboard Demo | The Malaysian Cohort</title>
+  <title>Dashboard TMC | Demo</title>
   <link rel="icon" href="/favicon.svg">
-  <link rel="stylesheet" href="/dashboard-demo/demo.css">
-  <script type="module" src="/dashboard-demo/demo.js"></script>
+  <link rel="stylesheet" href="/dashboard-demo/dashboard.css">
+  <script type="module" src="/dashboard-demo/dashboard.js"></script>
 </head>
 <body>
-  <header class="masthead">
-    <div class="shell">
-      <a class="brand" href="/"><img src="/assets/tmc-logo.png" alt="" width="42" height="42">The Malaysian Cohort</a>
-      <button id="reset" type="button" class="quiet">Reset demo</button>
-    </div>
+  <header class="topbar">
+    <a class="wordmark" href="/dashboard-demo/">Dashboard TMC</a>
+    <nav aria-label="Paparan dashboard">
+      <a data-tab="research" href="?tab=research">Subpenyelidikan</a>
+      <a data-tab="recruitment" href="?tab=recruitment" aria-current="page">Rekrutmen</a>
+      <a data-tab="ifobt" href="?tab=ifobt">iFOBT</a>
+      <a data-tab="retina" href="?tab=retina">Retina</a>
+      <a data-tab="dexa" href="?tab=dexa">DEXA</a>
+    </nav>
   </header>
-  <main class="shell">
-    <h1>TMC Dashboard Demo</h1>
-    <p class="notice">All figures are fictional. Demo edits stay in this browser tab. The full TMC dashboard requires staff sign-in.</p>
-    <div class="actions" aria-label="Demo views">
-      <button id="editor-mode" type="button" data-mode="edit">Edit Dashboard</button>
-      <button id="viewer-mode" type="button" data-mode="view">Staff Viewer</button>
-    </div>
-    <nav id="sections" class="sections" aria-label="Dashboard sections"></nav>
-    <p id="feedback" class="feedback" role="status" aria-live="polite"></p>
-    <section id="editor" class="panel" aria-labelledby="editor-title" hidden>
-      <h2 id="editor-title"></h2>
-      <form id="edit-form">
-        <label class="title-field">Section title <input id="section-title" name="title" maxlength="100" required></label>
-        <p id="source-note" class="notice" hidden>In the staff app, this section reads figures from an approved Sheet. These sample source figures are read-only in the demo.</p>
-        <fieldset id="row-fields">
-          <legend>Rows and figures</legend>
-          <div id="fields" class="form-rows"></div>
-          <button id="add-row" type="button">Add row</button>
-        </fieldset>
-        <div class="actions work-actions">
-          <button class="primary" type="submit">Save Draft</button>
-          <button id="preview" type="button">Preview</button>
+  <main id="main">
+    <section class="hero">
+      <div class="wrap">
+        <p class="eyebrow">The Malaysian Cohort · UMBI</p>
+        <h1 id="view-title">Statistik Rekrutmen TMC</h1>
+        <div class="hero-tools">
+          <p id="view-context">Demo dengan data rekaan</p>
+          <a id="editor-link" class="hero-action" href="/dashboard-demo/editor.html">Edit Dashboard</a>
+          <button id="publish" class="hero-action" type="button" hidden>Publish Demo</button>
         </div>
-      </form>
-    </section>
-    <section id="dashboard" class="panel" aria-labelledby="dashboard-title" hidden>
-      <div class="panel-heading">
-        <div><p id="view-state" class="muted"></p><h2 id="dashboard-title"></h2></div>
-        <div id="preview-actions" class="actions" hidden>
-          <button type="button" data-mode="edit">Back to editor</button>
-          <button id="publish" class="primary" type="button">Publish Demo</button>
-        </div>
+        <p id="feedback" class="feedback" role="status" hidden></p>
       </div>
-      <div id="chart" class="chart" aria-hidden="true"></div>
-      <div class="table-wrap"><table id="figures"><thead></thead><tbody></tbody></table></div>
     </section>
-    <details id="history" class="panel" hidden>
-      <summary>Change history</summary>
-      <ol id="changes"></ol>
-      <div id="restore-tools" class="actions" hidden>
-        <label for="version">Previous version</label>
-        <select id="version"></select>
-        <button id="restore" type="button">Restore to Draft</button>
-      </div>
-    </details>
-    <noscript><p>Enable JavaScript to try the dummy dashboard editor.</p></noscript>
+    <div class="wrap content" id="dashboard-content"></div>
+    <noscript><p class="wrap content">Hidupkan JavaScript untuk melihat carta dan menggunakan penapis demo.</p></noscript>
   </main>
+  <footer class="wrap footer"><a href="/">The Malaysian Cohort</a><span>Demo · Data rekaan untuk semakan reka bentuk</span></footer>
 </body>
 </html>

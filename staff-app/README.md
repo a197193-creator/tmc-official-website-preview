@@ -2,7 +2,7 @@
 
 The Official TMC portal links to `/api/staff-dashboard.php` from its main navigation. That route redirects to the approved private app once IT configures its address. Until then it shows a setup message. The portal remains publicly accessible. Vercel excludes the staff app directory from the public deployment.
 
-The public `/dashboard-demo/` page demonstrates the workflow with fictional figures and browser-tab storage. It runs independently of the staff app and has no access to private storage or Google Sheets.
+The public `/dashboard-demo/` page demonstrates the five dashboard views with fictional figures. Its **Edit Dashboard** link opens the demo editor, where saved drafts can be previewed in the same dashboard layout. Demo edits use browser-tab storage. The public demo runs independently of the staff app.
 
 ## Dashboard file review
 

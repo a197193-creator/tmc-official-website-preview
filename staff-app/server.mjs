@@ -117,6 +117,7 @@ function dashboard(res, session, { documents = ['index.html'], selected, editor,
     <h1>${preview ? 'Dashboard preview' : 'TMC Dashboard'}</h1>
     ${controls}
     <div class="actions">
+      <a href="${source}" target="_blank" rel="noopener">Open full size</a>
       ${editor ? `<a href="/dashboard/edit">${preview ? 'Back to editor' : 'Edit Dashboard'}</a>` : ''}
       ${revision}
       <form action="/auth/logout" method="post">
