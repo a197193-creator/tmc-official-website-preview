@@ -1,3 +1,6 @@
 .vercel/
 node_modules/
 .env*
+/staff-app/private/
+/staff-app/dashboard-files/
+Dashboard*TMC*.html
