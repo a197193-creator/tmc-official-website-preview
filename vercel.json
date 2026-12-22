@@ -7,12 +7,11 @@
     "api/staff.mjs": {
       "includeFiles": "staff-app/cloud/client/**",
       "regions": ["sin1"]
-    },
-    "api/*.php": {
-      "runtime": "vercel-php@0.9.0"
     }
   },
   "rewrites": [
+    { "source": "/api/staff-dashboard.php", "destination": "/api/portal?view=staff" },
+    { "source": "/api/resources.php", "destination": "/api/portal?view=resources" },
     { "source": "/auth/google", "destination": "/api/staff?__page=auth/google" },
     { "source": "/auth/google/callback", "destination": "/api/staff?__page=auth/google/callback" },
     { "source": "/auth/logout", "destination": "/api/staff?__page=auth/logout" },

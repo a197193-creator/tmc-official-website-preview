@@ -6,7 +6,8 @@ export function connect(url) {
   if (!['postgres:', 'postgresql:'].includes(parsed.protocol) || parsed.search || parsed.hash) {
     throw Error('Use a private PostgreSQL URL without parameters');
   }
-  const pool = new pg.Pool({ connectionString: url, ssl: { rejectUnauthorized: true },
+  const ca=process.env.TMC_DATABASE_CA;
+  const pool = new pg.Pool({ connectionString: url, ssl: { rejectUnauthorized: true, ...(ca?{ca}:{}) },
     max: 2, idleTimeoutMillis: 10000, connectionTimeoutMillis: 8000, query_timeout: 15000 });
   pool.on('error', () => console.error('Private database connection interrupted.'));
   return pool;

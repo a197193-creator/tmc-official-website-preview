@@ -1,6 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import portal from '../../api/portal.mjs';
 import { deploymentSettings,staffPath } from '../../api/staff.mjs';
+
+test('existing resource API and closed staff entry match the PHP originals', async t=>{
+  const server=createServer(portal);
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>server.close());
+  const get=path=>fetch('http://127.0.0.1:'+server.address().port+'/api/'+path);
+  const source=async name=>(await readFile(new URL('../../api/'+name+'.php',import.meta.url),'utf8')).replaceAll('\r','');
+  const resources=await source('resources');
+  const response=await get('resources.php');
+  const body=await response.json();
+  assert.equal(response.status,200);
+  assert.equal(body.source,'UKM MyCohort');
+  const rows=resources.split('\n').filter(row=>row.includes("['category'"));
+  assert.equal(body.resources.length,rows.length);
+  body.resources.forEach((row,i)=>{
+    assert.deepEqual(Object.keys(row),['category','title','description','search','url']);
+    for(const [key,value] of Object.entries(row)) assert(rows[i].includes("'"+key+"' => '"+value+"'"));
+  });
+  assert.deepEqual(await (await get('portal?view=resources')).json(),body);
+  const original=(await source('staff-dashboard')).split('?>')[1].trim();
+  for(const path of ['staff-dashboard.php','portal?view=staff']) {
+    const gate=await get(path);
+    assert.equal(gate.status,503);
+    assert.match(gate.headers.get('cache-control'),/no-store/);
+    assert.equal((await gate.text()).trim(),original);
+  }
+});
 
 test('production adapter accepts only the approved domain, cloud store and synthetic environment',()=>{
   const env={VERCEL_ENV:'production',TMC_CLOUD_ENABLED:'true',TMC_DATA_MODE:'synthetic',

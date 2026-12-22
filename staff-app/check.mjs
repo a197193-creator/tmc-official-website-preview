@@ -6,8 +6,10 @@ import { parse } from 'parse5';
 const root=new URL('../',import.meta.url);
 const read=file=>readFile(new URL(file,root),'utf8');
 const files=await readdir(root);
-assert.equal(JSON.parse(await read('vercel.json')).functions['api/*.php'].runtime.startsWith('vercel-php@'), true);
 const config=JSON.parse(await read('vercel.json'));
+for(const route of ['resources','staff-dashboard']) {
+  assert(config.rewrites.some(r=>r.source==='/api/'+route+'.php' && r.destination.startsWith('/api/portal?')));
+}
 assert.equal(config.outputDirectory,'portal-static');
 assert.equal(config.buildCommand,'node build-public.mjs');
 const ignored=(await read('.vercelignore')).split(/\r?\n/);

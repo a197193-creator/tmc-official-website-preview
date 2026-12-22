@@ -41,6 +41,7 @@ For a real release, obtain a TMC-owned Google client, approved hosting, a separa
 | GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET | Approved Google web client |
 | TMC_ALLOWED_HOSTED_DOMAINS | Comma-separated exact approved Google hosted domains |
 | TMC_DATABASE_URL | Least-privilege PostgreSQL URL without query parameters, certificate verification required |
+| TMC_DATABASE_CA | Supabase PEM root certificate from Database Settings → SSL configuration. Keep hostname and certificate verification on. |
 | TMC_CLOUD_ENABLED | Set true only for an authorized environment |
 | TMC_DATA_MODE | synthetic on Vercel. The database must also have the synthetic reference marker. |
 | TMC_STAFF_BIND_HOST, PORT | Optional listener address and port. Default is loopback. |

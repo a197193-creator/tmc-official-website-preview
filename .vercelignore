@@ -1,4 +1,5 @@
 docs/
+/api/*.php
 README.md
 *.log
 /portal-static/
