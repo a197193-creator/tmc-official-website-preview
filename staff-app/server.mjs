@@ -305,6 +305,7 @@ export function settingsFrom(env) {
     domains: new Set(domains),
     databaseUrl: env.TMC_DATABASE_URL,
     syntheticOnly: env.TMC_DATA_MODE==='synthetic',
+    googleDemo: cloud && env.TMC_DATA_MODE==='synthetic' && env.TMC_GOOGLE_DEMO_VIEWERS==='true',
     allowlistFile: TMC_STAFF_ALLOWLIST_FILE,
     dashboardRoot: TMC_DASHBOARD_ROOT,
     manifestFile: TMC_DASHBOARD_MANIFEST_FILE,
@@ -319,7 +320,7 @@ export function settingsFrom(env) {
 export function createStaffHandler({ settings, fetchForTests, sheetRequestForTests, poolForTests } = {}) {
   const pool = settings?.databaseUrl && (poolForTests ?? connect(settings.databaseUrl));
   const database = pool && repository(pool,settings);
-  const identity = pool && identityStore(pool,[settings.origin,settings.clientId,[...settings.domains],settings.syntheticOnly]);
+  const identity = pool && identityStore(pool,[settings.origin,settings.clientId,[...settings.domains],settings.syntheticOnly,settings.googleDemo]);
   const attempts = new Map();
   async function limited(key, limit) {
     if (identity) return identity.limited(key,limit);
@@ -394,23 +395,27 @@ export function createStaffHandler({ settings, fetchForTests, sheetRequestForTes
       }
       if (user?.iss !== googleIssuer || user.email_verified !== true
         || typeof user.email !== 'string' || user.email.length>254 || !/^[^@\s]+@[^@\s]+$/.test(user.email)
-        || !settings.domains.has(user.hd) || user.email.split('@')[1].toLowerCase()!==user.hd
         || typeof user.sub !== 'string' || !/^[0-9]{1,255}$/.test(user.sub)
         || (!database && !await files.permits(user.sub))) {
         return message(res, 403, 'TMC staff access is required.');
       }
+      const eligible=settings.domains.has(user.hd) && user.email.split('@')[1].toLowerCase()===user.hd;
+      const demoAllowed=Boolean(database && settings.syntheticOnly && settings.googleDemo);
+      if(!eligible && !demoAllowed) return message(res,403,'TMC staff access is required.');
       let epoch;
-      if (database) {
+      if (database && eligible) {
         try {
           epoch = (await database.authorize(user)).epoch;
         } catch (error) {
-          if (error.status===403) return message(res,403,'TMC staff access is required.');
-          throw error;
+          if (error.status!==403) throw error;
+          if (!demoAllowed) return message(res,403,'TMC staff access is required.');
         }
       }
       if (identity) await identity.revoke('session',cookie(req,sessionCookie));
       else sessions.delete(cookie(req, sessionCookie));
-      const payload={subject:user.sub,epoch,csrf:token(),proofKey:token()};
+      // No staff identity, role or publishing key is issued to a demo visitor.
+      const payload=demoAllowed && !epoch ? {demo:true,csrf:token()}
+        : {subject:user.sub,epoch,csrf:token(),proofKey:token()};
       const session = identity ? await identity.issue('session',payload,sessionSeconds)
         : record(sessions,{...payload, actor:user.email},sessionSeconds);
       if (!session) return message(res, 503, 'Sign-in is temporarily unavailable.');
@@ -433,6 +438,7 @@ export function createStaffHandler({ settings, fetchForTests, sheetRequestForTes
       if (isDashboard) return redirect(res, '/auth/google');
       return message(res, 401, 'Sign in to the TMC Dashboard to continue.');
     }
+    if (session.demo && (!settings.googleDemo || req.method==='POST')) return message(res,403,'Demo access is read only.');
     if (req.method === 'POST' && await limited('write:'+session.subject, 60)) return message(res,429,'Please wait one minute.');
     if (database) return cloudRoute(req,res,{ settings, session:{...session,syntheticOnly:settings.syntheticOnly}, store:database,
       current: () => session.deadline>Date.now() });

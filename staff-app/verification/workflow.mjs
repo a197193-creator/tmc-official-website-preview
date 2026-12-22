@@ -106,6 +106,51 @@ export async function exercise(t,{subject,origin,directory,start,login}) {
     assert.equal((await load(editor)).tables.retina.length,1);
     assert.match(await (await get(viewer,'/report?v=3')).text(),/2030-03-01/);
   });
+  await t.test('Google demo viewers have a separate fictional dataset with no staff privileges',async ctx=>{
+    const sandbox=await start(pool,true);
+    ctx.after(()=>sandbox.server.close());
+    const visit=(cookie,url)=>sandbox.request('/dashboard'+url,{headers:{cookie}});
+    const startDemo=(sub,email,claims)=>login(sandbox,sub,email,sandbox,claims);
+    assert.equal(await startDemo('77001','test@example.invalid',{hd:undefined,email_verified:false}),403);
+    assert.equal(await startDemo('77002','test@example.invalid',{hd:undefined,exp:1}),403);
+    const publicCookies=[
+      await startDemo('77003','personal@gmail.com',{hd:undefined}),
+      await startDemo('77004','student@students.example.test',{hd:'students.example.test'}),
+      await login(sandbox,'77005'),
+      await startDemo('20002','other@example.invalid',{hd:'example.invalid'}),
+    ];
+    for(const cookie of publicCookies) {
+      assert.equal(typeof cookie,'string');
+      const response=await visit(cookie,'');
+      const page=await response.text();
+      assert.equal(response.status,200);
+      assert.match(page,/Demo viewer/);
+      assert.match(page,/Fictional data only/);
+      assert.doesNotMatch(page,/Edit Dashboard/);
+      for(const path of ['/report?v=0','/projects?v=0','/recruitment?v=0','/staff.css','/report.js','/recruitment.js','/projects.js']) {
+        const display=await visit(cookie,path);
+        assert.equal(display.status,200);
+        assert.match(display.headers.get('cache-control'),/no-store/);
+        assert.doesNotMatch(await display.text(),/2030-03-01/);
+      }
+      for(const path of ['/edit','/editor.js','/export','?preview=1','/report?v=3','/projects?v=0&preview=1']) {
+        assert.equal((await visit(cookie,path)).status,403);
+      }
+      const csrf=page.match(/name="csrf" value="([^"]+)"/)[1];
+      const upload=await sandbox.request('/dashboard/manage',{method:'POST',headers:{cookie,origin,
+        'content-type':'application/json','x-tmc-csrf':csrf},body:JSON.stringify(save)});
+      assert.equal(upload.status,403);
+      assert.equal((await get(cookie,'/report?v=0')).status,401);
+      const out=await sandbox.request('/auth/logout',{method:'POST',headers:{cookie,origin},body:new URLSearchParams({csrf})});
+      assert.equal(out.status,303);
+      assert.equal((await visit(cookie,'/report?v=0')).status,401);
+    }
+    const staffCookie=await login(sandbox,'20002');
+    assert.equal((await visit(staffCookie,'/edit')).status,200);
+    await db.exec('RESET ROLE');
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM tmc.staff WHERE subject LIKE '77%'")).rows[0].n,0);
+    await db.exec('SET ROLE tmc_app');
+  });
   await t.test('role removal revokes sessions even after reinstatement',async()=>{
     await db.exec("RESET ROLE; UPDATE tmc.staff SET active=false WHERE subject='20002'; SET ROLE tmc_app;");
     assert.equal((await get(editor,'')).status,403);

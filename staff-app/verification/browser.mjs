@@ -68,7 +68,42 @@ export async function exerciseEditor(target,origin,editor,viewer) {
 async function portal(live) {
   const browser=await chromium.launch({channel:'chrome'});
   const origin='https://tmc-official-website-preview.vercel.app';
+  const disabled=process.argv.includes('--disabled');
   try {
+    if(live && !disabled) {
+      const context=await browser.newContext();
+      const request=context.request;
+      const call=async (path,method='GET')=>{
+        const response=await request.fetch(origin+path,{method,maxRedirects:0});
+        assert.match(response.headers()['cache-control'],/no-store/);
+        return response;
+      };
+      const dashboard=await call('/dashboard');
+      assert.equal(dashboard.status(),302);
+      assert.equal(dashboard.headers().location,'/auth/google');
+      const login=await call('/auth/google');
+      assert.equal(login.status(),302);
+      const google=new URL(login.headers().location);
+      const p=google.searchParams;
+      assert.equal(google.origin,'https://accounts.google.com');
+      assert.equal(p.get('redirect_uri'),origin+'/auth/google/callback');
+      assert.equal(p.get('scope'),'openid email');
+      assert.equal(p.get('code_challenge_method'),'S256');
+      assert.ok(p.get('state') && p.get('nonce') && p.get('code_challenge'));
+      const cookie=(await context.cookies(origin)).find(x=>x.name==='__Host-tmc_oidc');
+      assert.ok(cookie?.secure && cookie.httpOnly && cookie.sameSite==='Lax');
+      const refusal=await call('/auth/google/callback?error=access_denied&state='+encodeURIComponent(p.get('state')));
+      assert.equal(refusal.status(),403);
+      assert.ok(!(await context.cookies(origin)).some(x=>x.name==='__Host-tmc_staff'));
+      for(const resource of ['edit','editor.js','report','projects','recruitment','report.js','staff.css','export','manage']) {
+        assert.equal((await call('/dashboard/'+resource,resource==='manage'?'POST':'GET')).status(),401);
+      }
+      assert.equal((await call('/auth/logout','POST')).status(),403);
+      assert.equal((await call('/api/staff?__page=dashboard/manage','POST')).status(),401);
+      assert.equal((await request.get(origin+'/api/resources.php')).status(),200);
+      await context.close();
+      console.log('Staff redirect, declined login, direct requests and private cache checks passed.');
+    }
     for(const width of [1366,768,390,320]) {
       const page=await browser.newPage({viewport:{width,height:850}});
       page.setDefaultTimeout(10000);
@@ -77,6 +112,15 @@ async function portal(live) {
       await page.route('**/*',async route=>{
         const url=new URL(route.request().url());
         if(url.origin!==origin) return route.abort();
+        // Exercise keyboard navigation up to the actual redirect. Keep the
+        // test browser on our own site. The full server chain is checked above.
+        if(live && !disabled && url.pathname==='/api/staff-dashboard.php') {
+          const actual=await route.fetch({maxRedirects:0});
+          const headers=actual.headers();
+          if(headers.location==='/dashboard') delete headers.location;
+          else errors.push('Wrong dashboard destination');
+          return route.fulfill({response:actual,headers});
+        }
         if(live) return route.continue();
         const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
         if(!/^(?:[\w-]+\.(html|css|js|svg)|assets\/[\w.-]+)$/.test(name)) return route.abort();
@@ -96,9 +140,13 @@ async function portal(live) {
           await entry.focus();
           await page.keyboard.press('Enter');
           const result=await status;
-          assert.equal(result.status(),503);
+          assert.equal(result.status(),disabled?503:302);
           assert.match(result.headers()['cache-control'],/no-store/);
-          await page.getByText('View the public demo with fictional data').click();
+          if(disabled) await page.getByText('View the public demo with fictional data').click();
+          else {
+            await page.waitForURL(origin+'/api/staff-dashboard.php');
+            await page.goto(origin+'/dashboard-demo/');
+          }
           await page.locator('#dashboard-content > *').first().waitFor();
           for(const tab of ['recruitment','ifobt','retina','dexa','research']) {
             await page.locator('[data-tab="'+tab+'"]').click();

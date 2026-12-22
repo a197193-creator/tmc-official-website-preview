@@ -537,12 +537,13 @@ test('PostgreSQL staff workflow and HTTP authorization', async t=>{
   const { exercise } = await import('../verification/workflow.mjs');
   await exercise(t, {
     subject:mockSubject, origin:mockOrigin, directory,
-    start:pool=>listen(settingsFrom({
+    start:(pool,demo=false)=>listen(settingsFrom({
+      TMC_GOOGLE_DEMO_VIEWERS:demo?'true':'false',
       TMC_STAFF_ORIGIN:mockOrigin, GOOGLE_CLIENT_ID:mockClient, GOOGLE_CLIENT_SECRET:'mock-secret',
       TMC_ALLOWED_HOSTED_DOMAINS:mockDomain, TMC_DATABASE_URL:'postgres://example.test/test', TMC_CLOUD_ENABLED:'true', TMC_DATA_MODE:'synthetic',
     }),undefined,pool),
-    async login(target,sub,email='mock.staff@'+mockDomain,finish=target) {
-      const {callback,login}=await begin({sub,email},{target});
+    async login(target,sub,email='mock.staff@'+mockDomain,finish=target,claims={}) {
+      const {callback,login}=await begin({sub,email,...claims},{target});
       const response=await finish.request(callback,{headers:{Cookie:login}});
       if(finish!==target) assert.equal((await target.request(callback,{headers:{Cookie:login}})).status,403);
       if(response.status!==303) return response.status;
