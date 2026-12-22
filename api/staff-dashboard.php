@@ -1,7 +1,8 @@
 <?php
 declare(strict_types=1);
 
-header('Cache-Control: no-store');
+header('Cache-Control: private, no-store, max-age=0');
+header('X-Robots-Tag: noindex, nofollow');
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 
@@ -36,8 +37,8 @@ header("Content-Security-Policy: default-src 'none'; style-src 'self'; frame-anc
 <body class="editorial-body">
     <main class="editorial tmc-shell editorial-section">
         <h1>TMC Dashboard</h1>
-        <p>Staff access is being set up. Contact TMC for assistance.</p>
-        <p><a class="link-strong" href="../dashboard-demo/">Try the dashboard with dummy data</a></p>
+        <p>Staff sign-in is not available yet. Access will require an approved UKM account and TMC staff authorisation.</p>
+        <p><a class="link-strong" href="../dashboard-demo/">View the public demo with fictional data</a></p>
         <p><a class="link-strong" href="../contact.html">Contact TMC</a></p>
         <p><a href="../">Return to The Malaysian Cohort</a></p>
     </main>

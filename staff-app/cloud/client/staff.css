@@ -1,0 +1,30 @@
+*{box-sizing:border-box}
+body{margin:0;color:#172c45;background:#fbfaf7;font:1rem/1.55 system-ui,sans-serif;display:flex;flex-direction:column;min-height:100dvh}
+header,nav,.tools{display:flex;align-items:center;flex-wrap:wrap;gap:.65rem 1rem}
+header,body>nav{padding:.65rem clamp(1rem,4vw,3rem)}
+header{background:#172c45;color:white}
+.brand{margin-right:auto;font:700 1.25rem Georgia,serif;color:white;text-decoration:none}
+nav{background:white;border-bottom:1px solid #d8d9d5;padding:.8rem}
+a{color:#8f2835;text-underline-offset:4px}
+nav [aria-current]{font-weight:bold;text-decoration-thickness:3px}
+main{width:min(76rem,94vw);margin:1rem auto 3rem}
+h1,h2{font-family:Georgia,serif;line-height:1.15}
+iframe{width:100%;flex:1;border:0;min-height:75dvh}
+section,details{padding:clamp(.75rem,2vw,1.6rem);background:white;border:1px solid #d8d9d5;margin:1rem 0;border-radius:.6rem}
+button,input,select,textarea{color:inherit;border:1px solid #78889a;font:inherit;background:white;border-radius:.4rem;padding:.48rem .72rem;max-width:100%}
+button,summary{font-weight:600;cursor:pointer}
+button{margin:.2rem .25rem .2rem 0;background:#172c45;color:white}
+button:hover{background:#8f2835}
+button:disabled{color:#49586a;background:#eee;cursor:default}
+:focus-visible{outline:3px solid #c48024;outline-offset:3px}
+label{display:grid;gap:.3rem;min-width:0;margin:.75rem 0;font-weight:600}
+input,textarea,select{width:100%;font-weight:400}
+textarea{min-height:8rem}
+.fields{display:grid;gap:0 1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr))}
+.scroll{overflow:auto;margin-top:.75rem}
+table{border-collapse:collapse;text-align:left;font-size:.93rem;width:100%}
+th,td{border-bottom:1px solid #d8d9d5;padding:.6rem;min-width:6rem;overflow-wrap:anywhere}
+th{background:#f1eee7}
+#feedback:not(:empty){padding:1rem;background:#172c45;color:white;position:sticky;bottom:0}
+#feedback[role=alert]{background:#8f2835}
+@media(max-width:640px){header{gap:.4rem}header,.tools,nav{font-size:.9rem}.brand{width:100%}th,td{min-width:7rem}}

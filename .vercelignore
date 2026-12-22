@@ -3,3 +3,9 @@ README.md
 *.log
 /staff-app/
 **/Dashboard*TMC*.html
+**/*Dashboard*TMC*
+**/*Indeks*Subprojek*.html
+**/tmc-staff-backup*.json
+**/*.dump
+**/*.sql.gz
+**/.env*

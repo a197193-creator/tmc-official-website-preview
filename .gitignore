@@ -4,3 +4,10 @@ node_modules/
 /staff-app/private/
 /staff-app/dashboard-files/
 Dashboard*TMC*.html
+*Dashboard*TMC*
+*Indeks*Subprojek*.html
+*.sql.gz
+*.dump
+tmc-staff-backup*.json
+/staff-app/*.csv
+/staff-app/*.html

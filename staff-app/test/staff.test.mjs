@@ -82,8 +82,8 @@ async function googleFetch(input, options) {
   }
 }
 
-async function listen(staffSettings, sheetRequestForTests) {
-  const server = createStaffServer({ settings: staffSettings, fetchForTests: googleFetch, sheetRequestForTests });
+async function listen(staffSettings, sheetRequestForTests, poolForTests) {
+  const server = createStaffServer({ settings: staffSettings, fetchForTests: googleFetch, sheetRequestForTests, poolForTests });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   return {
@@ -219,6 +219,8 @@ test('Google sign-in requires an exact verified hosted domain and a separate sta
     ['a matching email suffix without a hosted domain', { hd: undefined }],
     ['a different hosted domain', { hd: 'other.' + mockDomain }],
     ['an unverified email', { email_verified: false }],
+    ['expired token', { exp:1 }],
+    ['unexpected issuer', { iss:'https://other.example.test' }],
     ['a Workspace account outside TMC', { sub: '100000000000002' }],
   ];
   for (const [name, claims] of cases) {
@@ -528,5 +530,21 @@ test('managed dashboard demo uses Editor and Viewer roles and keeps Sheet figure
     const dashboard = await managed.request('/dashboard', { headers: editor });
     assert.equal(dashboard.status, 200);
     assert.doesNotMatch(await dashboard.text(), /Edit Dashboard/);
+  });
+});
+
+test('PostgreSQL staff workflow and HTTP authorization', async t=>{
+  const { exercise } = await import('../verification/workflow.mjs');
+  await exercise(t, {
+    subject:mockSubject, origin:mockOrigin, directory,
+    start:pool=>listen(settingsFrom({
+      TMC_STAFF_ORIGIN:mockOrigin, GOOGLE_CLIENT_ID:mockClient, GOOGLE_CLIENT_SECRET:'mock-secret',
+      TMC_ALLOWED_HOSTED_DOMAINS:mockDomain, TMC_DATABASE_URL:'postgres://example.test/test', TMC_CLOUD_ENABLED:'true',
+    }),undefined,pool),
+    async login(target,sub) {
+      const response=await signIn({sub},{target});
+      if(response.status!==303) return response.status;
+      return cookiePair(response,'__Host-tmc_staff');
+    },
   });
 });

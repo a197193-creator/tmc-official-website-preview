@@ -1,4 +1,6 @@
-# TMC Dashboard staff guide
+# Staff guide
+
+Use the [cloud dashboard instructions](CLOUD.md#daily-use) for the new five-view staff editor. Access remains closed until the service owner activates sign-in. The instructions below apply only to the earlier file-based editor.
 
 Open **TMC Dashboard · Staff only** beside **Contact Us** on the Official TMC portal and sign in with your approved UKM account.
 

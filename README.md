@@ -1,5 +1,7 @@
 # The Malaysian Cohort website presentation preview
 
+All eight public pages use the Staff Only entry for TMC Dashboard. The [staff service guide](staff-app/CLOUD.md) covers the separate private Node service and its launch checks. Public deployments exclude the service. The existing demo uses fictional data only.
+
 A responsive presentation preview of The Malaysian Cohort with shared navigation, typography, colors and page spacing across all eight pages.
 
 ## Pages and stack
