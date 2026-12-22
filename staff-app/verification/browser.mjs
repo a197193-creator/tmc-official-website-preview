@@ -25,6 +25,20 @@ export async function exerciseEditor(target,origin,editor,viewer) {
     const page=await open(editor,1366);
     await user.goto(origin+'/dashboard');
     await page.goto(origin+'/dashboard');
+    const report=user.frameLocator('iframe');
+    const projects=report.frameLocator('#paparan-sub');
+    await projects.locator('#query').fill('nonexistent');
+    await projects.getByText('Tiada padanan').waitFor();
+    await projects.locator('#query').fill('child');
+    await projects.locator('#year').selectOption('2030');
+    assert.equal(await projects.locator('article').count(),2);
+    await projects.locator('#query').fill('');
+    for(const [label,chart] of [['Recruitment','#paparan-rek'],['iFOBT','#ifobt-chart svg'],['DEXA','#dexa-bars'],['Retina','#retina-bars']]) {
+      await report.getByText(label,{exact:true}).first().click();
+      await report.locator(chart).waitFor();
+      if(label==='Recruitment') await report.frameLocator(chart).locator('#monthly svg').waitFor();
+    }
+    await report.getByText('Research index',{exact:true}).first().click();
     assert.equal(await user.getByText('Edit Dashboard').count(),0);
     await page.getByText('Edit Dashboard').click();
     await page.getByText('Add record').click();

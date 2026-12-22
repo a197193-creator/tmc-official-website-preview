@@ -10,7 +10,8 @@ export async function exercise(t,{subject,origin,directory,start,login}) {
   validatePublication(tables,layout);
   const folder=path.join(directory,'pg');
   let db=await database(subject,folder);
-  let target=await start(adapter(db));
+  const pool=adapter(db);
+  let target=await start(pool);
   t.after(async()=>{ target.server.close(); await db.close(); });
   const get=(cookie,route)=>target.request('/dashboard'+route,{headers: {cookie}});
   const post=(cookie,csrf,body,extra={})=>target.request('/dashboard/manage',{
@@ -22,6 +23,28 @@ export async function exercise(t,{subject,origin,directory,start,login}) {
   };
   const viewer=await login(target,subject),editor=await login(target,'20002'),admin=await login(target,'30003');
   assert.equal(await login(target,'40004'),403);
+  await t.test('one-time invitations, callback replay, shared session and cross-server logout', async ctx=>{
+    const second=await start(pool);
+    ctx.after(()=>second.server.close());
+    const address='invite@workspace.example.test';
+    await db.exec("RESET ROLE; INSERT INTO tmc.invitations(email,domain,staff_role,expires,approved_by) VALUES "+
+      "('invite@workspace.example.test','workspace.example.test','viewer',now()+interval '1 day','test'),"+
+      "('expired@workspace.example.test','workspace.example.test','admin',now()-interval '1 day','test'); SET ROLE tmc_app;");
+    assert.equal(await login(target,'50005','expired@workspace.example.test'),403);
+    assert.equal(await login(target,'50005','invite@other.example.test'),403);
+    const cookie=await login(target,'50005',address,second);
+    assert.equal(typeof cookie,'string');
+    assert.equal(await login(second,'60006',address),403);
+    const page=await (await get(cookie,'')).text();
+    assert.match(page,/Fictional data only/);
+    assert.equal((await get(cookie,'/edit')).status,403);
+    const csrf=page.match(/name="csrf" value="([^"]+)"/)[1];
+    assert.equal((await second.request('/auth/logout',{method:'POST',headers:{cookie,origin},
+      body:new URLSearchParams({csrf})})).status,303);
+    assert.equal((await get(cookie,'/report?v=0')).status,401);
+    await db.exec("RESET ROLE; UPDATE tmc.staff SET active=false WHERE subject='50005'; SET ROLE tmc_app;");
+    assert.equal(await login(target,'50005',address),403);
+  });
   const {csrf}=await load(editor);
   const write=body=>post(editor,csrf,body);
   const save={revision:0,action:'save',section:'dexa',row:['bone','2031','0'],index:1};
@@ -96,7 +119,7 @@ export async function exercise(t,{subject,origin,directory,start,login}) {
     db=new PGlite(folder);
     await db.exec('SET ROLE tmc_app');
     target=await start(adapter(db));
-    assert.equal((await get(viewer,'/report?v=3')).status,401);
+    assert.equal((await get(viewer,'/report?v=3')).status,200);
     const newViewer=await login(target,subject);
     assert.match(await (await get(newViewer,'/report?v=3')).text(),/2030-03-01/);
     assert.equal((await load(await login(target,'20002'))).revision,4);

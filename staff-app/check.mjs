@@ -7,7 +7,15 @@ const root=new URL('../',import.meta.url);
 const read=file=>readFile(new URL(file,root),'utf8');
 const files=await readdir(root);
 assert.equal(JSON.parse(await read('vercel.json')).functions['api/*.php'].runtime.startsWith('vercel-php@'), true);
-assert.match(await read('.vercelignore'),/^\/staff-app\/\r?$/m);
+const config=JSON.parse(await read('vercel.json'));
+assert.equal(config.outputDirectory,'portal-static');
+assert.equal(config.buildCommand,'node build-public.mjs');
+const ignored=(await read('.vercelignore')).split(/\r?\n/);
+for(const entry of ['private','dashboard-files','migrations','verification','test']) {
+  assert(ignored.includes('/staff-app/'+entry+'/'));
+}
+const build=spawnSync(process.execPath,['build-public.mjs'],{cwd:root});
+assert.equal(build.status,0,build.stderr?.toString());
 const pages=files.filter(f=>f.endsWith('.html'));
 assert.equal(pages.length,8);
 for(const path of pages) {
@@ -16,7 +24,7 @@ for(const path of pages) {
   assert.equal(markup.match(/href="api\/staff-dashboard.php"/g)?.length,1);
   assert.match(markup,/Staff Only<\/small> TMC Dashboard/);
 }
-for(const name of ['.','cloud','cloud/client','..','../dashboard-demo']) {
+for(const name of ['.','cloud','cloud/client','..','../dashboard-demo','../api']) {
   for(const file of await readdir(name)) {
     if(!/\.m?js$/.test(file)) continue;
     const result=spawnSync(process.execPath,['--check',name+'/'+file]);

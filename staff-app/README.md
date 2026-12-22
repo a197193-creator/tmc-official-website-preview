@@ -2,7 +2,7 @@
 
 **Current implementation** — Read the [cloud operations guide](CLOUD.md) for the integrated five-view report, protected editor, PostgreSQL migration and launch requirements. Cloud access defaults to disabled. The file-based configurations below describe earlier installations and must stay separate from the cloud configuration.
 
-The Official TMC portal links to `/api/staff-dashboard.php` from its main navigation. That route redirects to the approved private app once IT configures its address. Until then it shows a setup message. The portal remains publicly accessible. Vercel excludes the staff app directory from the public deployment.
+The Official TMC portal links to `/api/staff-dashboard.php` from its main navigation. That route redirects to the approved private app once IT configures its address. Until then it shows a setup message. Only the files in `public-files.json` are copied to static output. The Vercel Node function is restricted to synthetic testing on the stable domain. No staff source files, migration scripts or server secrets belong in the public manifest.
 
 The public `/dashboard-demo/` page demonstrates the five dashboard views with fictional figures. Its **Edit Dashboard** link opens the demo editor, where saved drafts can be previewed in the same dashboard layout. Demo edits use browser-tab storage. The public demo runs independently of the staff app.
 

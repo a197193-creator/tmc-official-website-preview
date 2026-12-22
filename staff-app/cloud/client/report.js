@@ -69,10 +69,13 @@ model.groups.retina.forEach((name,i)=>{
   const dates=rows.map(r=>r[1]).sort();
   const date=d=>new Date(d).toLocaleDateString('ms-MY',{dateStyle:'medium',timeZone:'Asia/Kuala_Lumpur'});
   const row=add(by('retina-sources'),'tr');
-  const link=add(add(row,'td'),'a',name);
-  link.href='https://docs.google.com/spreadsheets/d/'+encodeURIComponent(model.retinaIds[i])+'/edit#gid=0';
-  link.target='_blank';
-  link.rel='noopener noreferrer';
+  const source=add(row,'td');
+  if(model.retinaIds[i]) {
+    const link=add(source,'a',name);
+    link.href='https://docs.google.com/spreadsheets/d/'+encodeURIComponent(model.retinaIds[i])+'/edit#gid=0';
+    link.target='_blank';
+    link.rel='noopener noreferrer';
+  } else source.textContent=name;
   add(row,'td',fmt(rows.reduce((a,r)=>a+Number(r[2]),0)));
   add(row,'td',dates.length?date(dates[0])+' – '+date(dates.at(-1)):'—');
 });

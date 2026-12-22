@@ -1,4 +1,5 @@
 .vercel/
+/portal-static/
 node_modules/
 .env*
 /staff-app/private/

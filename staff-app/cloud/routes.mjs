@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { pipeline } from 'node:stream/promises';
 import { createHmac } from 'node:crypto';
 import { DashboardError } from '../dashboard-data.mjs';
 import { names, definitions, invalid, csv, prepare, validatePublication } from './tables.mjs';
@@ -19,6 +20,7 @@ function shell(session, role, revision, inside) {
   return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
     '<title>TMC Dashboard | Staff Only</title><link rel="stylesheet" href="/dashboard/staff.css">'+
     '<header><a href="/dashboard" class="brand">The Malaysian Cohort</a><span>Staff Only · '+role+'</span>'+
+    (session.syntheticOnly?'<strong>Test environment · Fictional data only</strong>':'')+
     '<form action="/auth/logout" method="post">'+context(session,revision)+'<button>Sign out</button></form></header>'+inside+'</html>';
 }
 export function report(panel, layout, tables, query) {
@@ -143,7 +145,12 @@ export async function cloudRoute(req, res, options) {
     const result = await store.run(session,(query,staff)=>handle({req,session,path,params,current,input},query,staff));
     if (result.download) res.setHeader('Content-Disposition','attachment; filename="tmc-staff-backup.json"');
     res.writeHead(result.status,{'Content-Type':result.type});
-    res.end(result.body);
+    if (req.method==='HEAD') return res.end();
+    if (Buffer.byteLength(result.body)<1024*1024) return res.end(result.body);
+    const body=Buffer.from(result.body);
+    await pipeline((async function* () {
+      for(let offset=0;offset<body.length;offset+=65536) yield body.subarray(offset,offset+65536);
+    })(),res);
   } catch (error) {
     if (!(error instanceof DashboardError)) throw error;
     res.writeHead(error.status,{'Content-Type':'text/plain; charset=utf-8'});

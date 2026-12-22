@@ -5,6 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 import { googleIssuer, googleSignIn } from './google.mjs';
 import { connect, repository } from './cloud/store.mjs';
+import { identityStore } from './cloud/identity.mjs';
 import { cloudRoute } from './cloud/routes.mjs';
 import { memberOf, originalDocuments, privateFiles } from './files.mjs';
 import { DashboardError, dashboardContent, dashboardStore, normalizeRows, readSchema } from './dashboard-data.mjs';
@@ -164,11 +165,13 @@ async function protectedForm(req, res, origin, session, limit) {
   return fields;
 }
 
-async function signOut(req, res, origin, sessions) {
+async function signOut(req, res, origin, sessions, identity) {
   if (!method(req, res, 'POST')) return;
   const id = cookie(req, sessionCookie);
-  if (!await protectedForm(req, res, origin, lookup(sessions, id), 1024)) return;
-  sessions.delete(id);
+  const session=identity ? await identity.session(id) : lookup(sessions,id);
+  if (!await protectedForm(req, res, origin, session, 1024)) return;
+  if (identity) await identity.revoke('session',id);
+  else sessions.delete(id);
   setCookie(res, sessionCookie, '', 0);
   return redirect(res, '/signed-out', 303);
 }
@@ -301,6 +304,7 @@ export function settingsFrom(env) {
     clientSecret: GOOGLE_CLIENT_SECRET,
     domains: new Set(domains),
     databaseUrl: env.TMC_DATABASE_URL,
+    syntheticOnly: env.TMC_DATA_MODE==='synthetic',
     allowlistFile: TMC_STAFF_ALLOWLIST_FILE,
     dashboardRoot: TMC_DASHBOARD_ROOT,
     manifestFile: TMC_DASHBOARD_MANIFEST_FILE,
@@ -312,10 +316,13 @@ export function settingsFrom(env) {
   };
 }
 
-export function createStaffServer({ settings, fetchForTests, sheetRequestForTests, poolForTests } = {}) {
-  const database = settings?.databaseUrl && repository(poolForTests ?? connect(settings.databaseUrl));
+export function createStaffHandler({ settings, fetchForTests, sheetRequestForTests, poolForTests } = {}) {
+  const pool = settings?.databaseUrl && (poolForTests ?? connect(settings.databaseUrl));
+  const database = pool && repository(pool,settings);
+  const identity = pool && identityStore(pool,[settings.origin,settings.clientId,[...settings.domains],settings.syntheticOnly]);
   const attempts = new Map();
-  function limited(key, limit) {
+  async function limited(key, limit) {
+    if (identity) return identity.limited(key,limit);
     const now = Date.now();
     for (const [entry, value] of attempts) if (value.until <= now) attempts.delete(entry);
     if (!attempts.has(key)) {
@@ -348,7 +355,7 @@ export function createStaffServer({ settings, fetchForTests, sheetRequestForTest
     }
 
     if (!settings) return message(res, 503, 'Staff access is being set up.');
-    if (pathname.startsWith('/auth/google') && limited('login:'+req.socket.remoteAddress, 60)) {
+    if (pathname.startsWith('/auth/google') && await limited('login:'+(req.staffClientAddress ?? req.socket.remoteAddress), 60)) {
       res.setHeader('Retry-After','60');
       return message(res,429,'Too many sign-in attempts. Please wait one minute.');
     }
@@ -361,8 +368,12 @@ export function createStaffServer({ settings, fetchForTests, sheetRequestForTest
     if (pathname === '/auth/google') {
       if (!method(req, res, 'GET')) return;
       const transaction = await google.begin();
-      transactions.delete(cookie(req, loginCookie));
-      const id = record(transactions, transaction, loginSeconds);
+      const previous=cookie(req,loginCookie);
+      if (identity) await identity.revoke('login',previous);
+      else transactions.delete(previous);
+      const {state,nonce,verifier}=transaction;
+      const id = identity ? await identity.issue('login',{state,nonce,verifier},loginSeconds)
+        : record(transactions, transaction, loginSeconds);
       if (!id) return message(res, 503, 'Sign-in is temporarily unavailable.');
       setCookie(res, loginCookie, id, loginSeconds);
       return redirect(res, transaction.url.href);
@@ -371,7 +382,7 @@ export function createStaffServer({ settings, fetchForTests, sheetRequestForTest
     if (pathname === '/auth/google/callback') {
       if (!method(req, res, 'GET')) return;
       const id = cookie(req, loginCookie);
-      const transaction = lookup(transactions, id);
+      const transaction = identity ? await identity.take(id) : lookup(transactions, id);
       setCookie(res, loginCookie, '', 0);
       if (!transaction) return message(res, 403, 'Sign-in denied. Start again from the TMC Dashboard.');
       transactions.delete(id);
@@ -382,7 +393,8 @@ export function createStaffServer({ settings, fetchForTests, sheetRequestForTest
         return message(res, 403, 'Sign-in denied. Start again from the TMC Dashboard.');
       }
       if (user?.iss !== googleIssuer || user.email_verified !== true
-        || typeof user.email !== 'string' || !user.email.includes('@') || !settings.domains.has(user.hd)
+        || typeof user.email !== 'string' || user.email.length>254 || !/^[^@\s]+@[^@\s]+$/.test(user.email)
+        || !settings.domains.has(user.hd) || user.email.split('@')[1].toLowerCase()!==user.hd
         || typeof user.sub !== 'string' || !/^[0-9]{1,255}$/.test(user.sub)
         || (!database && !await files.permits(user.sub))) {
         return message(res, 403, 'TMC staff access is required.');
@@ -390,21 +402,23 @@ export function createStaffServer({ settings, fetchForTests, sheetRequestForTest
       let epoch;
       if (database) {
         try {
-          epoch = (await database.authorize(user.sub)).epoch;
+          epoch = (await database.authorize(user)).epoch;
         } catch (error) {
           if (error.status===403) return message(res,403,'TMC staff access is required.');
           throw error;
         }
       }
-      sessions.delete(cookie(req, sessionCookie));
-      const actor = typeof user.email === 'string' && user.email.length <= 254 ? user.email : user.sub;
-      const session = record(sessions, { subject: user.sub, epoch, actor, csrf: token(), proofKey: token() }, sessionSeconds);
+      if (identity) await identity.revoke('session',cookie(req,sessionCookie));
+      else sessions.delete(cookie(req, sessionCookie));
+      const payload={subject:user.sub,epoch,csrf:token(),proofKey:token()};
+      const session = identity ? await identity.issue('session',payload,sessionSeconds)
+        : record(sessions,{...payload, actor:user.email},sessionSeconds);
       if (!session) return message(res, 503, 'Sign-in is temporarily unavailable.');
       setCookie(res, sessionCookie, session, sessionSeconds);
       return redirect(res, '/dashboard', 303);
     }
 
-    if (pathname === '/auth/logout') return signOut(req, res, settings.origin, sessions);
+    if (pathname === '/auth/logout') return signOut(req, res, settings.origin, sessions, identity);
 
     const isDashboard = pathname === '/dashboard';
     const previewSource = Boolean(settings.originalsFile && pathname.startsWith(previewPrefix));
@@ -414,14 +428,14 @@ export function createStaffServer({ settings, fetchForTests, sheetRequestForTest
     if (!database && !available) return message(res, 404, 'Page not found.');
 
     const id = cookie(req, sessionCookie);
-    const session = lookup(sessions, id);
+    const session = identity ? await identity.session(id) : lookup(sessions, id);
     if (!session) {
       if (isDashboard) return redirect(res, '/auth/google');
       return message(res, 401, 'Sign in to the TMC Dashboard to continue.');
     }
-    if (req.method === 'POST' && limited('write:'+session.subject, 60)) return message(res,429,'Please wait one minute.');
-    if (database) return cloudRoute(req,res,{ settings, session, store:database,
-      current: () => lookup(sessions,id) === session });
+    if (req.method === 'POST' && await limited('write:'+session.subject, 60)) return message(res,429,'Please wait one minute.');
+    if (database) return cloudRoute(req,res,{ settings, session:{...session,syntheticOnly:settings.syntheticOnly}, store:database,
+      current: () => session.deadline>Date.now() });
     if (!await files.permits(session.subject)) {
       sessions.delete(id);
       setCookie(res, sessionCookie, '', 0);
@@ -494,14 +508,17 @@ export function createStaffServer({ settings, fetchForTests, sheetRequestForTest
     await pipeline(file.handle.createReadStream(), res);
   }
 
-  return createHttpServer((req, res) => {
+  return (req, res) =>
     route(req, res).catch(() => {
       if (res.headersSent) return res.destroy();
       res.removeHeader('Content-Length');
       res.removeHeader('Content-Disposition');
       message(res, 503, 'The TMC Dashboard is temporarily unavailable.');
     });
-  });
+}
+
+export function createStaffServer(options) {
+  return createHttpServer(createStaffHandler(options));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
