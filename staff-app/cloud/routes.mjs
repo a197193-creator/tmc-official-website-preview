@@ -4,7 +4,6 @@ import { createHmac } from 'node:crypto';
 import { DashboardError } from '../dashboard-data.mjs';
 import { names, definitions, invalid, csv, prepare, validatePublication } from './tables.mjs';
 import { conflict } from './store.mjs';
-import { fixture } from './demo.mjs';
 
 const assets = new Set(['editor.js','staff.css','projects.js','report.js','recruitment.js']);
 const frames = new Set(['report','projects','recruitment']);
@@ -20,7 +19,7 @@ const context = (session, revision) => '<input type="hidden" name="csrf" value="
 function shell(session, role, revision, inside) {
   return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
     '<title>TMC Dashboard | Staff Only</title><link rel="stylesheet" href="/dashboard/staff.css">'+
-    '<header><a href="/dashboard" class="brand">The Malaysian Cohort</a><span>'+(session.demo?'Demo viewer':'Staff Only · '+role)+'</span>'+
+    '<header><a href="/dashboard" class="brand">The Malaysian Cohort</a><span>Staff Only · '+role+'</span>'+
     (session.syntheticOnly?'<strong>Test environment · Fictional data only</strong>':'')+
     '<form action="/auth/logout" method="post">'+context(session,revision)+'<button>Sign out</button></form></header>'+inside+'</html>';
 }
@@ -58,24 +57,6 @@ async function readBody(req, settings, session) {
 function previewProof(session, input) {
   return createHmac('sha256',session.csrf+'|'+session.proofKey)
     .update(json([input.action,input.section,input.csv,input.mapping,input.revision])).digest('hex');
-}
-
-// This renderer has no database handle. It cannot read any staff revision,
-// including staff uploads or content accidentally published in test mode.
-async function demoView(session,path,params) {
-  if(params.has('preview') || params.has('download') || params.has('revision')) denied();
-  if(path==='') return content(html,shell(session,null,0,
-    '<nav><strong>TMC Dashboard</strong><span>Read-only demo</span><a href="/">Return to portal</a></nav>'+
-    '<iframe title="TMC dashboard demo" src="/dashboard/report?v=0"></iframe>'));
-  if(frames.has(path) && params.get('v')==='0') {
-    const {layout,tables}=fixture();
-    return content(html,report(path,layout,tables,'?v=0'));
-  }
-  if(['staff.css','report.js','recruitment.js','projects.js'].includes(path)) {
-    return content(path.endsWith('css')?'text/css':'text/javascript',
-      await readFile(new URL('./client/'+path,import.meta.url)));
-  }
-  denied();
 }
 
 async function handle({session, path, params, current, input}, query, staff) {
@@ -161,9 +142,7 @@ export async function cloudRoute(req, res, options) {
     if (path==='manage'?req.method!=='POST':!['GET','HEAD'].includes(req.method)) fail(405,'Method not allowed.');
     const input = path==='manage' ? await readBody(req,settings,session) : undefined;
     if (!current()) fail(403,'Session expired.');
-    if(session.demo && (!settings.syntheticOnly || !settings.googleDemo || path==='manage')) denied();
-    const result = session.demo ? await demoView(session,path,params)
-      : await store.run(session,(query,staff)=>handle({req,session,path,params,current,input},query,staff));
+    const result = await store.run(session,(query,staff)=>handle({req,session,path,params,current,input},query,staff));
     if (result.download) res.setHeader('Content-Disposition','attachment; filename="tmc-staff-backup.json"');
     res.writeHead(result.status,{'Content-Type':result.type});
     if (req.method==='HEAD') return res.end();

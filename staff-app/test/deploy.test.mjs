@@ -38,8 +38,8 @@ test('production adapter accepts only the approved domain, cloud store and synth
     TMC_STAFF_ORIGIN:'https://tmc-official-website-preview.vercel.app',
     TMC_ALLOWED_HOSTED_DOMAINS:'ukm.edu.my', GOOGLE_CLIENT_ID:'fixture',GOOGLE_CLIENT_SECRET:'fixture'};
   assert.equal(deploymentSettings(env).syntheticOnly,true);
-  assert.equal(deploymentSettings(env).googleDemo,false);
-  assert.equal(deploymentSettings({...env,TMC_GOOGLE_DEMO_VIEWERS:'true'}).googleDemo,true);
+  assert.equal(deploymentSettings(env).domain,'ukm.edu.my');
+  assert.deepEqual(deploymentSettings({...env,TMC_GOOGLE_DEMO_VIEWERS:'true'}),deploymentSettings(env));
   assert.equal(deploymentSettings({...env,TMC_GOOGLE_DEMO_VIEWERS:'true',TMC_DATA_MODE:'real'}),null);
   for(const key of Object.keys(env)) assert.equal(deploymentSettings({...env,[key]:''}),null);
   for(const overrides of [{VERCEL_ENV:'preview'},{TMC_DATA_MODE:'real'},

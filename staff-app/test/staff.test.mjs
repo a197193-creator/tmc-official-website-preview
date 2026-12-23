@@ -9,7 +9,7 @@ import { createStaffServer, settingsFrom } from '../server.mjs';
 import { googleIssuer } from '../google.mjs';
 
 const mockOrigin = 'https://staff.example.test';
-const mockDomain = 'workspace.example.test';
+const mockDomain = 'ukm.edu.my';
 const mockSubject = '100000000000001';
 const mockClient = 'mock-client';
 const mockHtml = '<h1>Mock TMC dashboard</h1>';
@@ -114,6 +114,7 @@ async function begin(claimOverrides = {}, { invalidSignature, stateOverride, tar
   assert.equal(authorization.origin, googleIssuer);
   assert.equal(query.get('redirect_uri'), mockOrigin + '/auth/google/callback');
   assert.equal(query.get('code_challenge_method'), 'S256');
+  assert.equal(query.get('hd'),mockDomain);
   const now = Math.floor(Date.now() / 1000);
   const code = 'mock-' + query.get('state');
   codes.set(code, {
@@ -245,6 +246,15 @@ test('rejects invalid OIDC signatures, nonce, audience, state and callback witho
   }
   const { callback } = await begin();
   assert.equal((await app.request(callback)).status, 403);
+});
+
+test('switching to an uninvited UKM identity revokes the previous staff session', async()=>{
+  const cookie=cookiePair(await signIn(),'__Host-tmc_staff');
+  const {callback,login}=await begin({sub:'77771',email:'mock.other@'+mockDomain});
+  const response=await app.request(callback,{headers:{Cookie:cookie+'; '+login}});
+  assert.equal(response.status,403);
+  assert.match(await response.text(),/Staff access required/);
+  await directFilesDenied({Cookie:cookie});
 });
 
 test('authorized mock staff can load the dashboard and allowlisted files, then sign out', async () => {
@@ -507,7 +517,7 @@ test('managed dashboard demo uses Editor and Viewer roles and keeps Sheet figure
     assert.equal((await submit('/dashboard/publish', editor, await formValues())).status, 303);
     assert.match(await (await view()).text(), /Published version 2/);
     const history = await (await editorPage()).text();
-    assert.match(history, /mock.editor@workspace.example.test/);
+    assert.ok(history.includes('mock.editor@'+mockDomain));
     assert.match(history, /Row 1 \(Current participants\)/);
     assert.match(history, /Published version 2 to staff/);
     const restored = await submit('/dashboard/restore', editor, { ...await formValues(), version: '1' });
@@ -536,9 +546,9 @@ test('managed dashboard demo uses Editor and Viewer roles and keeps Sheet figure
 test('PostgreSQL staff workflow and HTTP authorization', async t=>{
   const { exercise } = await import('../verification/workflow.mjs');
   await exercise(t, {
-    subject:mockSubject, origin:mockOrigin, directory,
-    start:(pool,demo=false)=>listen(settingsFrom({
-      TMC_GOOGLE_DEMO_VIEWERS:demo?'true':'false',
+    subject:mockSubject, origin:mockOrigin, directory, domain:mockDomain, clientId:mockClient,
+    start:(pool,obsoleteFlag=false)=>listen(settingsFrom({
+      TMC_GOOGLE_DEMO_VIEWERS:obsoleteFlag?'true':'false',
       TMC_STAFF_ORIGIN:mockOrigin, GOOGLE_CLIENT_ID:mockClient, GOOGLE_CLIENT_SECRET:'mock-secret',
       TMC_ALLOWED_HOSTED_DOMAINS:mockDomain, TMC_DATABASE_URL:'postgres://example.test/test', TMC_CLOUD_ENABLED:'true', TMC_DATA_MODE:'synthetic',
     }),undefined,pool),
@@ -546,7 +556,15 @@ test('PostgreSQL staff workflow and HTTP authorization', async t=>{
       const {callback,login}=await begin({sub,email,...claims},{target});
       const response=await finish.request(callback,{headers:{Cookie:login}});
       if(finish!==target) assert.equal((await target.request(callback,{headers:{Cookie:login}})).status,403);
-      if(response.status!==303) return response.status;
+      if(response.status!==303) {
+        assert.equal(response.status,403);
+        assert.equal(response.headers.get('location'),null);
+        assert.match(response.headers.get('cache-control'),/no-store/);
+        assert.ok(!cookies(response).some(value=>value.startsWith('__Host-tmc_staff=')));
+        const body=await response.text();
+        assert.doesNotMatch(body,/Demo viewer|records-json|<iframe|mock\.staff@/);
+        return response.status;
+      }
       return cookiePair(response,'__Host-tmc_staff');
     },
   });

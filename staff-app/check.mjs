@@ -16,15 +16,23 @@ const ignored=(await read('.vercelignore')).split(/\r?\n/);
 for(const entry of ['private','dashboard-files','migrations','verification','test']) {
   assert(ignored.includes('/staff-app/'+entry+'/'));
 }
+assert(ignored.includes('/staff-app/cloud/demo.mjs'));
 const build=spawnSync(process.execPath,['build-public.mjs'],{cwd:root});
 assert.equal(build.status,0,build.stderr?.toString());
 const pages=files.filter(f=>f.endsWith('.html'));
 assert.equal(pages.length,8);
 for(const path of pages) {
   const markup=await read(path);
-  parse(markup);
-  assert.equal(markup.match(/href="api\/staff-dashboard.php"/g)?.length,1);
-  assert.match(markup,/Staff Only<\/small> TMC Dashboard/);
+  const document=parse(markup);
+  const staffLinks=[];
+  function visit(node,insideFooter=false) {
+    const footer=insideFooter || node.tagName==='footer';
+    if(node.tagName==='a' && node.attrs.some(a=>a.name==='href' && a.value==='api/staff-dashboard.php')) staffLinks.push(footer);
+    for (const child of node.childNodes??[]) visit(child,footer);
+  }
+  visit(document);
+  assert.deepEqual(staffLinks,[true],path+' must have exactly one footer-only staff link');
+  assert.match(markup,/Staff Only<\/span> – TMC Dashboard/);
 }
 for(const name of ['.','cloud','cloud/client','..','../dashboard-demo','../api']) {
   for(const file of await readdir(name)) {

@@ -2,7 +2,7 @@ import * as oidc from 'openid-client';
 
 export const googleIssuer = 'https://accounts.google.com';
 
-export function googleSignIn({ clientId, clientSecret, origin }, fetchForTests) {
+export function googleSignIn({ clientId, clientSecret, origin, domain }, fetchForTests) {
   const callback = new URL('/auth/google/callback', origin);
   let configuration;
 
@@ -31,6 +31,7 @@ export function googleSignIn({ clientId, clientSecret, origin }, fetchForTests) 
         redirect_uri: callback.href,
         response_type: 'code',
         scope: 'openid email',
+        hd: domain,
         state,
         nonce,
         code_challenge: await oidc.calculatePKCECodeChallenge(verifier),

@@ -14,6 +14,7 @@ README.md
 /staff-app/cloud/extract.mjs
 /staff-app/cloud/seed.mjs
 /staff-app/cloud/prototype.mjs
+/staff-app/cloud/demo.mjs
 **/Dashboard*TMC*.html
 **/*Dashboard*TMC*
 **/*Indeks*Subprojek*.html

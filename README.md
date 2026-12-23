@@ -1,6 +1,6 @@
 # The Malaysian Cohort website presentation preview
 
-All eight public pages use the Staff Only entry for TMC Dashboard. The [staff service guide](staff-app/CLOUD.md) covers the separate private Node service and its launch checks. Public deployments exclude the service. The existing demo uses fictional data only.
+All eight public pages link to **Staff Only – TMC Dashboard** in the footer. The [staff service guide](staff-app/CLOUD.md) covers Google sign-in, individual TMC authorization and the synthetic cloud trial. The public fictional demo runs separately.
 
 A responsive presentation preview of The Malaysian Cohort with shared navigation, typography, colors and page spacing across all eight pages.
 
@@ -21,8 +21,8 @@ A responsive presentation preview of The Malaysian Cohort with shared navigation
 - `data/biobank-sources.json` and `data/biobank-publications.json`: three published UKM equipment tables (19 entries) and 69 publication records, checked on 5 October 2026
 - `data/tmc-publications-2026-10-05.csv`: downloadable full publication register snapshot, retaining all ten source columns
 - `data/profile-sources.json`: eleven old Profile topics mapped to sections in the existing pages, checked on 5 October 2026
-- `api/resources.php`: a read-only JSON resource directory served by PHP
-- `vercel.json`: [Vercel's recommended community PHP runtime](https://vercel.com/docs/functions/runtimes)
+- `api/portal.mjs` serves the original `/api/resources.php` and `/api/staff-dashboard.php` paths on Vercel. The local PHP originals are retained for comparison.
+- `vercel.json` routes the existing public URLs and staff requests to Node. `build-public.mjs` copies only the reviewed public file manifest to static output.
 
 All eight pages render without a build step. Website section search uses the same local destinations in PHP and its static HTML fallback. The full publication register, CSV link, and expandable information remain available without JavaScript. Participant updates and enquiries open the forms published by UKM. No participant identifiers or health information are collected by this preview.
 

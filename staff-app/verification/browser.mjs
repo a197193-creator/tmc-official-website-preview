@@ -88,6 +88,7 @@ async function portal(live) {
       assert.equal(google.origin,'https://accounts.google.com');
       assert.equal(p.get('redirect_uri'),origin+'/auth/google/callback');
       assert.equal(p.get('scope'),'openid email');
+      assert.equal(p.get('hd'),'ukm.edu.my');
       assert.equal(p.get('code_challenge_method'),'S256');
       assert.ok(p.get('state') && p.get('nonce') && p.get('code_challenge'));
       const cookie=(await context.cookies(origin)).find(x=>x.name==='__Host-tmc_oidc');
@@ -129,12 +130,21 @@ async function portal(live) {
       for(const path of ['/','/introduction.html','/about.html','/participants.html','/research.html','/news.html','/resources.html','/contact.html']) {
         const response=await page.goto(origin+path,{waitUntil:'domcontentloaded'});
         assert.equal(response.status(),200);
-        if(width<=760) await page.locator('.tmc-menu').click();
-        const entry=page.locator('a.tmc-staff-entry');
-        await entry.waitFor();
-        assert.match(await entry.innerText(),/Staff Only\s+TMC Dashboard/i);
+        assert.equal(await page.locator('a[href="api/staff-dashboard.php"]').count(),1);
+        assert.equal(await page.locator('header .tmc-staff-entry').count(),0);
+        if(width<=760) {
+          const menu=page.locator('.tmc-menu');
+          await menu.click();
+          await page.locator('#tmc-main-nav a[href="contact.html"]').waitFor();
+          await menu.click();
+        }
+        const entry=page.locator('footer .tmc-footer-bottom a.tmc-staff-entry');
+        await entry.scrollIntoViewIfNeeded();
+        assert.match(await entry.innerText(),/Staff Only\s+–\s+TMC Dashboard/i);
         const bounds=await entry.boundingBox();
-        assert.ok(bounds.x+ bounds.width<=width+1);
+        assert.ok(bounds.x>=0 && bounds.x+bounds.width<=width+1 && bounds.height>=44);
+        await entry.focus();
+        assert.equal(await entry.evaluate(el=>el===document.activeElement),true);
         if(path==='/' && live) {
           const status=page.waitForResponse(r=>r.url()===origin+'/api/staff-dashboard.php');
           await entry.focus();
@@ -142,6 +152,12 @@ async function portal(live) {
           const result=await status;
           assert.equal(result.status(),disabled?503:302);
           assert.match(result.headers()['cache-control'],/no-store/);
+          const demoRequests=[];
+          const checkIsolation=request=>{
+            const url=new URL(request.url());
+            if(url.origin===origin && /^\/(dashboard|auth|api)(\/|$)/.test(url.pathname)) demoRequests.push(url.pathname);
+          };
+          page.on('request',checkIsolation);
           if(disabled) await page.getByText('View the public demo with fictional data').click();
           else {
             await page.waitForURL(origin+'/api/staff-dashboard.php');
@@ -152,6 +168,9 @@ async function portal(live) {
             await page.locator('[data-tab="'+tab+'"]').click();
             await page.locator('[aria-current="page"][data-tab="'+tab+'"]').waitFor();
           }
+          await page.goto(origin+'/dashboard-demo/editor.html');
+          page.off('request',checkIsolation);
+          assert.deepEqual(demoRequests,[]);
         }
       }
       assert.deepEqual(errors,[]);

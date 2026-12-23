@@ -2,9 +2,9 @@
 
 **Current implementation** — Read the [cloud operations guide](CLOUD.md) for the integrated five-view report, protected editor, PostgreSQL migration and launch requirements. Cloud access defaults to disabled. The file-based configurations below describe earlier installations and must stay separate from the cloud configuration.
 
-The Official TMC portal links to `/api/staff-dashboard.php` from its main navigation. That route redirects to the approved private app once IT configures its address. Until then it shows a setup message. Only the files in `public-files.json` are copied to static output. The Vercel Node function is restricted to synthetic testing on the stable domain. No staff source files, migration scripts or server secrets belong in the public manifest.
+The Official TMC portal links to `/api/staff-dashboard.php` from the bottom of each public page. That route redirects to the approved private app once IT configures its address. Until then it shows a setup message. Only the files in `public-files.json` are copied to static output. The Vercel Node function is restricted to synthetic testing on the stable domain. No staff source files, migration scripts or server secrets belong in the public manifest.
 
-The public `/dashboard-demo/` page demonstrates the five dashboard views with fictional figures. Its **Edit Dashboard** link opens the demo editor, where saved drafts can be previewed in the same dashboard layout. Demo edits use browser-tab storage. The public demo runs independently of the staff app. A separate Google demo viewer can only browse the fixed example data. See [access controls](CLOUD.md#google-demo-safety).
+The public `/dashboard-demo/` page demonstrates the five dashboard views with fictional figures. Its **Edit Dashboard** link opens the demo editor, where saved drafts can be previewed in the same dashboard layout. Demo edits use browser-tab storage. The public demo runs independently of the staff app. Failed staff sign-ins do not open the demo.
 
 ## Dashboard file review
 
@@ -13,7 +13,7 @@ The public `/dashboard-demo/` page demonstrates the five dashboard views with fi
 ## UKM IT setup
 
 1. Approve a dedicated private hostname and server for the app. Use HTTPS at the reverse proxy, forward requests to the Node service, and disable proxy caching. Run Node 24 or newer. The default listener binds to loopback. Run a single Node process because sessions and pending sign-ins live in memory. Restarting ends existing sessions.
-2. Register a UKM-managed Google OAuth web client. Register the exact callback `https://<UKM-approved-staff-host>/auth/google/callback`. Configure the staff server with the environment variables below. Use the exact hosted domains confirmed by IT.
+2. Register a UKM-managed Google OAuth web client. Register the exact callback `https://<UKM-approved-staff-host>/auth/google/callback`. Configure the staff server with the environment variables below. Only the exact ukm.edu.my domain is supported. Individual TMC authorization is also mandatory.
 3. Create a JSON array of verified Google account subject IDs for approved TMC staff. UKM IT manages this file outside the repository. The empty list `[]` denies all accounts. Publish replacements atomically. Removing an ID denies its access on the next protected request. The app checks the verified Google identity, hosted-domain claim, and allowlist membership.
 4. Configure the original dashboard files as described below. Keep file paths and real data in private storage. For an editable source binding, add approved editor subject IDs to both allowlists. Use `[]` for the editor list until IT approves editors.
 5. On the approved server, run `npm ci`, `npm test`, and `npm start` in the `staff-app` directory. Test real Editor and Viewer accounts through the HTTPS proxy. Set `TMC_STAFF_DASHBOARD_URL` in the public Vercel project to the approved HTTPS URL ending in `/dashboard` and redeploy the public portal once IT approves activation.
@@ -39,7 +39,7 @@ For a single read-only document, the app also supports an `index.html` entry in 
 | `TMC_STAFF_ORIGIN` | Private server | Exact HTTPS origin with no trailing slash |
 | `GOOGLE_CLIENT_ID` | Private server | UKM-managed OAuth web client |
 | `GOOGLE_CLIENT_SECRET` | Private server | OAuth client secret stored server-side |
-| `TMC_ALLOWED_HOSTED_DOMAINS` | Private server | Comma-separated exact Google hosted domains confirmed by UKM IT |
+| `TMC_ALLOWED_HOSTED_DOMAINS` | Private server | Exactly `ukm.edu.my` |
 | `TMC_STAFF_ALLOWLIST_FILE` | Private server | Absolute path to the approved staff subject list |
 | `TMC_STAFF_EDITOR_ALLOWLIST_FILE` | Private server | Absolute path to the Editor list for editable mode. Missing list grants Viewer access only. |
 | `TMC_DASHBOARD_SCHEMA_FILE` | Private server | Absolute path to the editable dashboard schema |

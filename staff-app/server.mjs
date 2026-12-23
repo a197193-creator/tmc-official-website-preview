@@ -13,6 +13,7 @@ import { dashboardPage, editorPage } from './dashboard-view.mjs';
 import { checkOriginalEdits, encodedDocument, originalSchema, renderOriginal } from './original-view.mjs';
 
 const sessionCookie = '__Host-tmc_staff';
+const staffDomain='ukm.edu.my';
 const loginCookie = '__Host-tmc_oidc';
 const sessionSeconds = 4 * 60 * 60;
 const loginSeconds = 10 * 60;
@@ -71,6 +72,17 @@ function redirect(res, to, status = 302) {
 function message(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end(body);
+}
+
+function staffDenied(res) {
+  res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
+    '<title>Staff access required | The Malaysian Cohort</title><style>body{font:1rem/1.6 system-ui;color:#172c45;'+
+    'background:#fbfaf7;max-width:36rem;margin:10vh auto;padding:1.5rem}a{color:#84283b}h1{line-height:1.2}</style>'+
+    '<main><p>The Malaysian Cohort</p><h1>Staff access required</h1>'+
+    '<p>Use your verified UKM staff account. Access also requires an individual TMC staff assignment.</p>'+
+    '<p><a href="/auth/google">Choose another account</a></p>'+
+    '<p><a href="https://tmc-official-website-preview.vercel.app/">Return to the public portal</a></p></main></html>');
 }
 
 function method(req, res, ...allowed) {
@@ -286,7 +298,6 @@ export function settingsFrom(env) {
     TMC_DASHBOARD_ROOT, TMC_DASHBOARD_MANIFEST_FILE, TMC_STAFF_EDITOR_ALLOWLIST_FILE,
     TMC_DASHBOARD_SCHEMA_FILE, TMC_DASHBOARD_STORE_FILE, TMC_DASHBOARD_ORIGINALS_FILE } = env;
   const origin = URL.parse(TMC_STAFF_ORIGIN ?? '');
-  const domains = TMC_ALLOWED_HOSTED_DOMAINS?.split(',').map(value => value.trim());
   const managed = Boolean(TMC_DASHBOARD_SCHEMA_FILE && TMC_DASHBOARD_STORE_FILE);
   const requestedManaged = TMC_DASHBOARD_SCHEMA_FILE || TMC_DASHBOARD_STORE_FILE;
   const legacy = TMC_DASHBOARD_ROOT && TMC_DASHBOARD_MANIFEST_FILE;
@@ -294,7 +305,7 @@ export function settingsFrom(env) {
   if (cloud && (legacy || requestedManaged || env.TMC_CLOUD_ENABLED !== 'true')) return null;
   if (!cloud && env.TMC_CLOUD_ENABLED) return null;
   if (origin?.protocol !== 'https:' || origin.origin !== TMC_STAFF_ORIGIN
-    || !domains?.every(value => /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(value))
+    || TMC_ALLOWED_HOSTED_DOMAINS !== staffDomain
     || !GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET
     || (!cloud && (!TMC_STAFF_ALLOWLIST_FILE || (requestedManaged ? !managed : !legacy)))
     || (TMC_DASHBOARD_ORIGINALS_FILE && !legacy)) return null;
@@ -302,10 +313,9 @@ export function settingsFrom(env) {
     origin: origin.origin,
     clientId: GOOGLE_CLIENT_ID,
     clientSecret: GOOGLE_CLIENT_SECRET,
-    domains: new Set(domains),
+    domain: staffDomain,
     databaseUrl: env.TMC_DATABASE_URL,
     syntheticOnly: env.TMC_DATA_MODE==='synthetic',
-    googleDemo: cloud && env.TMC_DATA_MODE==='synthetic' && env.TMC_GOOGLE_DEMO_VIEWERS==='true',
     allowlistFile: TMC_STAFF_ALLOWLIST_FILE,
     dashboardRoot: TMC_DASHBOARD_ROOT,
     manifestFile: TMC_DASHBOARD_MANIFEST_FILE,
@@ -320,7 +330,8 @@ export function settingsFrom(env) {
 export function createStaffHandler({ settings, fetchForTests, sheetRequestForTests, poolForTests } = {}) {
   const pool = settings?.databaseUrl && (poolForTests ?? connect(settings.databaseUrl));
   const database = pool && repository(pool,settings);
-  const identity = pool && identityStore(pool,[settings.origin,settings.clientId,[...settings.domains],settings.syntheticOnly,settings.googleDemo]);
+  // Separate staff sessions and pending callbacks from the old demo policy.
+  const identity = pool && identityStore(pool,['staff-only-v2',settings.origin,settings.clientId,staffDomain,settings.syntheticOnly]);
   const attempts = new Map();
   async function limited(key, limit) {
     if (identity) return identity.limited(key,limit);
@@ -393,29 +404,29 @@ export function createStaffHandler({ settings, fetchForTests, sheetRequestForTes
       } catch {
         return message(res, 403, 'Sign-in denied. Start again from the TMC Dashboard.');
       }
-      if (user?.iss !== googleIssuer || user.email_verified !== true
-        || typeof user.email !== 'string' || user.email.length>254 || !/^[^@\s]+@[^@\s]+$/.test(user.email)
-        || typeof user.sub !== 'string' || !/^[0-9]{1,255}$/.test(user.sub)
-        || (!database && !await files.permits(user.sub))) {
-        return message(res, 403, 'TMC staff access is required.');
+      // Switching identities must not leave a previous account authenticated.
+      const previous=cookie(req,sessionCookie);
+      if (previous) {
+        if (identity) await identity.revoke('session',previous);
+        else sessions.delete(previous);
+        setCookie(res,sessionCookie,'',0);
       }
-      const eligible=settings.domains.has(user.hd) && user.email.split('@')[1].toLowerCase()===user.hd;
-      const demoAllowed=Boolean(database && settings.syntheticOnly && settings.googleDemo);
-      if(!eligible && !demoAllowed) return message(res,403,'TMC staff access is required.');
+      if (user?.iss !== googleIssuer || user.email_verified !== true || user.hd!==staffDomain
+        || typeof user.email !== 'string' || user.email.length>254 || !/^[^@\s]+@[^@\s]+$/.test(user.email)
+        || user.email.split('@')[1].toLowerCase()!==staffDomain
+        || typeof user.sub !== 'string' || !/^[0-9]{1,255}$/.test(user.sub)
+        || (!database && !await files.permits(user.sub))) return staffDenied(res);
       let epoch;
-      if (database && eligible) {
+      if (database) {
         try {
           epoch = (await database.authorize(user)).epoch;
         } catch (error) {
           if (error.status!==403) throw error;
-          if (!demoAllowed) return message(res,403,'TMC staff access is required.');
+          return staffDenied(res);
         }
+        if (!epoch) return staffDenied(res);
       }
-      if (identity) await identity.revoke('session',cookie(req,sessionCookie));
-      else sessions.delete(cookie(req, sessionCookie));
-      // No staff identity, role or publishing key is issued to a demo visitor.
-      const payload=demoAllowed && !epoch ? {demo:true,csrf:token()}
-        : {subject:user.sub,epoch,csrf:token(),proofKey:token()};
+      const payload={subject:user.sub,epoch,csrf:token(),proofKey:token()};
       const session = identity ? await identity.issue('session',payload,sessionSeconds)
         : record(sessions,{...payload, actor:user.email},sessionSeconds);
       if (!session) return message(res, 503, 'Sign-in is temporarily unavailable.');
@@ -438,7 +449,7 @@ export function createStaffHandler({ settings, fetchForTests, sheetRequestForTes
       if (isDashboard) return redirect(res, '/auth/google');
       return message(res, 401, 'Sign in to the TMC Dashboard to continue.');
     }
-    if (session.demo && (!settings.googleDemo || req.method==='POST')) return message(res,403,'Demo access is read only.');
+    if (!session.subject || (database && !session.epoch)) return staffDenied(res);
     if (req.method === 'POST' && await limited('write:'+session.subject, 60)) return message(res,429,'Please wait one minute.');
     if (database) return cloudRoute(req,res,{ settings, session:{...session,syntheticOnly:settings.syntheticOnly}, store:database,
       current: () => session.deadline>Date.now() });

@@ -4,8 +4,9 @@ import { PGlite } from '@electric-sql/pglite';
 import { database, adapter } from './database.mjs';
 import { validatePublication } from '../cloud/tables.mjs';
 import { fixture } from './fixture.mjs';
+import { identityStore } from '../cloud/identity.mjs';
 
-export async function exercise(t,{subject,origin,directory,start,login}) {
+export async function exercise(t,{subject,origin,directory,start,login,domain,clientId}) {
   const {tables,layout}=fixture();
   validatePublication(tables,layout);
   const folder=path.join(directory,'pg');
@@ -22,21 +23,35 @@ export async function exercise(t,{subject,origin,directory,start,login}) {
     return JSON.parse((await response.text()).match(/id="records-json">([^<]+)/)[1]);
   };
   const viewer=await login(target,subject),editor=await login(target,'20002'),admin=await login(target,'30003');
-  assert.equal(await login(target,'40004'),403);
-  await t.test('one-time invitations, callback replay, shared session and cross-server logout', async ctx=>{
+  await t.test('signed out and uninvited UKM users cannot read staff data or obtain a session',async()=>{
+    const landing=await get('','');
+    assert.equal(landing.status,302);
+    assert.equal(landing.headers.get('location'),'/auth/google');
+    assert.equal(await login(target,'40004','mock.uninvited@'+domain),403);
+    assert.equal((await get('','/report?v=0')).status,401);
+    assert.equal((await get('','/edit')).status,401);
+  });
+  await t.test('invited UKM viewer, one-time enrollment, callback replay and cross-server logout', async ctx=>{
     const second=await start(pool);
     ctx.after(()=>second.server.close());
-    const address='invite@workspace.example.test';
-    await db.exec("RESET ROLE; INSERT INTO tmc.invitations(email,domain,staff_role,expires,approved_by) VALUES "+
-      "('invite@workspace.example.test','workspace.example.test','viewer',now()+interval '1 day','test'),"+
-      "('expired@workspace.example.test','workspace.example.test','admin',now()-interval '1 day','test'); SET ROLE tmc_app;");
-    assert.equal(await login(target,'50005','expired@workspace.example.test'),403);
+    const address='mock.invited@'+domain, expired='mock.expired@'+domain;
+    await db.exec('RESET ROLE');
+    await db.query("INSERT INTO tmc.invitations(email,domain,staff_role,expires,approved_by) VALUES "+
+      "($1,$2,'viewer',now()+interval '1 day','test'),($3,$2,'admin',now()-interval '1 day','test')",
+      [address,domain,expired]);
+    await db.exec('SET ROLE tmc_app');
+    assert.equal(await login(target,'50005',expired),403);
+    assert.equal(await login(target,'50005',address,second,{email_verified:false}),403);
+    assert.equal(await login(target,'50005',address,second,{hd:undefined}),403);
     assert.equal(await login(target,'50005','invite@other.example.test'),403);
     const cookie=await login(target,'50005',address,second);
     assert.equal(typeof cookie,'string');
     assert.equal(await login(second,'60006',address),403);
     const page=await (await get(cookie,'')).text();
     assert.match(page,/Fictional data only/);
+    assert.match(page,/Staff Only · viewer/);
+    assert.equal((await get(cookie,'/report?v=0')).status,200);
+    assert.equal((await get(cookie,'/export')).status,403);
     assert.equal((await get(cookie,'/edit')).status,403);
     const csrf=page.match(/name="csrf" value="([^"]+)"/)[1];
     assert.equal((await second.request('/auth/logout',{method:'POST',headers:{cookie,origin},
@@ -106,47 +121,23 @@ export async function exercise(t,{subject,origin,directory,start,login}) {
     assert.equal((await load(editor)).tables.retina.length,1);
     assert.match(await (await get(viewer,'/report?v=3')).text(),/2030-03-01/);
   });
-  await t.test('Google demo viewers have a separate fictional dataset with no staff privileges',async ctx=>{
-    const sandbox=await start(pool,true);
-    ctx.after(()=>sandbox.server.close());
-    const visit=(cookie,url)=>sandbox.request('/dashboard'+url,{headers:{cookie}});
-    const startDemo=(sub,email,claims)=>login(sandbox,sub,email,sandbox,claims);
-    assert.equal(await startDemo('77001','test@example.invalid',{hd:undefined,email_verified:false}),403);
-    assert.equal(await startDemo('77002','test@example.invalid',{hd:undefined,exp:1}),403);
-    const publicCookies=[
-      await startDemo('77003','personal@gmail.com',{hd:undefined}),
-      await startDemo('77004','student@students.example.test',{hd:'students.example.test'}),
-      await login(sandbox,'77005'),
-      await startDemo('20002','other@example.invalid',{hd:'example.invalid'}),
-    ];
-    for(const cookie of publicCookies) {
-      assert.equal(typeof cookie,'string');
-      const response=await visit(cookie,'');
-      const page=await response.text();
-      assert.equal(response.status,200);
-      assert.match(page,/Demo viewer/);
-      assert.match(page,/Fictional data only/);
-      assert.doesNotMatch(page,/Edit Dashboard/);
-      for(const path of ['/report?v=0','/projects?v=0','/recruitment?v=0','/staff.css','/report.js','/recruitment.js','/projects.js']) {
-        const display=await visit(cookie,path);
-        assert.equal(display.status,200);
-        assert.match(display.headers.get('cache-control'),/no-store/);
-        assert.doesNotMatch(await display.text(),/2030-03-01/);
-      }
-      for(const path of ['/edit','/editor.js','/export','?preview=1','/report?v=3','/projects?v=0&preview=1']) {
-        assert.equal((await visit(cookie,path)).status,403);
-      }
-      const csrf=page.match(/name="csrf" value="([^"]+)"/)[1];
-      const upload=await sandbox.request('/dashboard/manage',{method:'POST',headers:{cookie,origin,
-        'content-type':'application/json','x-tmc-csrf':csrf},body:JSON.stringify(save)});
-      assert.equal(upload.status,403);
-      assert.equal((await get(cookie,'/report?v=0')).status,401);
-      const out=await sandbox.request('/auth/logout',{method:'POST',headers:{cookie,origin},body:new URLSearchParams({csrf})});
-      assert.equal(out.status,303);
-      assert.equal((await visit(cookie,'/report?v=0')).status,401);
+  await t.test('the obsolete demo flag and cookies cannot restore staff access',async ctx=>{
+    const strict=await start(pool,true);
+    ctx.after(()=>strict.server.close());
+    const attempt=(sub,email,claims)=>login(strict,sub,email,strict,claims);
+    assert.equal(await attempt('77001','mock.unassigned@'+domain,{}),403);
+    assert.equal(await attempt('77002','fictional@gmail.com',{hd:undefined}),403);
+    for(const other of ['siswa.'+domain,'hctm.'+domain,'elsewhere.example.test']) {
+      assert.equal(await attempt('20002','mock@'+other,{hd:other}),403);
+      assert.equal(await attempt('20002','mock@'+other,{hd:domain}),403);
+      assert.equal(await attempt('20002','mock@'+domain,{hd:other}),403);
     }
-    const staffCookie=await login(sandbox,'20002');
-    assert.equal((await visit(staffCookie,'/edit')).status,200);
+    const legacy=identityStore(pool,[origin,clientId,[domain],true,true]);
+    const old=await legacy.issue('session',{demo:true,csrf:'test'},600);
+    const cookie='__Host-tmc_staff='+old;
+    assert.equal((await get(cookie,'/report?v=0')).status,401);
+    assert.equal((await get(cookie,'')).status,302);
+    await legacy.revoke('session',old);
     await db.exec('RESET ROLE');
     assert.equal((await db.query("SELECT count(*)::int AS n FROM tmc.staff WHERE subject LIKE '77%'")).rows[0].n,0);
     await db.exec('SET ROLE tmc_app');

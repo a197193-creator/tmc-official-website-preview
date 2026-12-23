@@ -2,7 +2,7 @@
 
 Use the [cloud dashboard instructions](CLOUD.md#daily-use) for the new five-view staff editor. Access remains closed until the service owner activates sign-in. The instructions below apply only to the earlier file-based editor.
 
-Open **TMC Dashboard · Staff only** beside **Contact Us** on the Official TMC portal and sign in with your approved UKM account.
+Scroll to the bottom of the Official TMC portal. Open **Staff Only – TMC Dashboard** and select the UKM staff account approved for you by TMC.
 
 **Viewers** see the published dashboard. **Editors** also see **Edit Dashboard** and can save drafts, preview, publish and restore previous versions. Ask TMC IT about your access if you need to make changes.
 
